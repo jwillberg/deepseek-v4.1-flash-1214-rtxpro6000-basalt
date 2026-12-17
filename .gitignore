@@ -1,0 +1,11 @@
+.build/
+.venv/
+.env
+secrets/
+models/
+__pycache__/
+*.log
+*.basalt
+*.gguf
+*.safetensors
+.DS_Store

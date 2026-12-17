@@ -1,0 +1,491 @@
+{
+  "repo": "heabsy/DeepSeek-V4.1-Flash-1214-Uncensored-NVFP4",
+  "commit": "bd544f463f8eafdd5488bde7c9dd9bf0ce9f7b72",
+  "peak": 52383791360,
+  "shards": [
+    {
+      "file": "model-00002-of-00048.safetensors",
+      "bytes": 1323858304,
+      "sha256": "af420a38eca7772b5b0c885af4d20dd0a64c389d5a281543d5b959fe51a31f4b",
+      "concurrent": [
+        "model-00002-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00002-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00003-of-00048.safetensors",
+      "bytes": 7840400368,
+      "sha256": "871a448448a5aabaf03d1bd70040fb2ea76715871851f73c0dcf38d70a1fe8ab",
+      "concurrent": [
+        "model-00003-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00003-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00004-of-00048.safetensors",
+      "bytes": 7840400368,
+      "sha256": "a2173d1c15a167f377b370ae5680d6e50669da444c210b49da95d58d4af548c3",
+      "concurrent": [
+        "model-00004-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00004-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00005-of-00048.safetensors",
+      "bytes": 7856595120,
+      "sha256": "77fa0766241b9537407700e61293f5b025c6eedc5c5dfb5a8c219611d27a9cfa",
+      "concurrent": [
+        "model-00005-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00005-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00006-of-00048.safetensors",
+      "bytes": 7840400368,
+      "sha256": "2b58523e6ed52b9efe6070c3b2150a9b70476ed2682fce73958a6e7c4cc4940d",
+      "concurrent": [
+        "model-00006-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00006-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00007-of-00048.safetensors",
+      "bytes": 7840400368,
+      "sha256": "6f951e5e5de8deed61637dcea692aac4b75ea6eae9cc92d986d4fca443267a77",
+      "concurrent": [
+        "model-00007-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00007-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00008-of-00048.safetensors",
+      "bytes": 7840400368,
+      "sha256": "acf8d55665eec9e351036d9b4f66af631f1aeddbef5b7b496869133f6120d0b9",
+      "concurrent": [
+        "model-00008-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00008-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00009-of-00048.safetensors",
+      "bytes": 7840400368,
+      "sha256": "762d68b087f245973045e307cfaca7c58d1aedc945808f48aedc0b6691d6d9c9",
+      "concurrent": [
+        "model-00009-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00009-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00010-of-00048.safetensors",
+      "bytes": 7840400368,
+      "sha256": "f805cc56a540d8d0296581bd64fec717264dcb9d70a14b0ff6ea2df5305fe1a1",
+      "concurrent": [
+        "model-00010-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00010-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00011-of-00048.safetensors",
+      "bytes": 7856595120,
+      "sha256": "28507014e624129892c65815965aead8831f5dfd796a3be8402fe68e6a29e5bf",
+      "concurrent": [
+        "model-00011-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00011-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00012-of-00048.safetensors",
+      "bytes": 7840400368,
+      "sha256": "d54748ab0e13b116debbb4640c7ab41b8bb3b22ea6277425bb33b2ecbe0af6f4",
+      "concurrent": [
+        "model-00012-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00012-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00013-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "2d282b8d62a78bcbcf76207ae7f602061a167d2232cb56e48386896e125d1f64",
+      "concurrent": [
+        "model-00013-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00013-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00014-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "a4cf71cff5fc01661e7ff14c9941d9c7e03ab5b2a6f31f750e577b98e348fe41",
+      "concurrent": [
+        "model-00014-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00014-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00015-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "e6a80bc2e4ba12cef07c581483fb698732733d6a5ff7e56f24ecb1a83fbf8f81",
+      "concurrent": [
+        "model-00015-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00015-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00016-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "9d222f44da6ee9e380ce854e7a2bbb3237cc3e953e3b400ccca2ec6a3bd7bb47",
+      "concurrent": [
+        "model-00016-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00016-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00017-of-00048.safetensors",
+      "bytes": 7856599776,
+      "sha256": "f090f1a8ce6c8c95c5103de36d6ea1b5898121a6618cc76f8426a2b71e2c141c",
+      "concurrent": [
+        "model-00017-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00017-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00018-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "fadd83bd144d48a329572cd8b0104aac71cb8b8c00f4b111eb207f53495088db",
+      "concurrent": [
+        "model-00018-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00018-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00019-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "4e625ed034d8f26b498497baecb32c2c39c9d4e33ff5a4211dc1ff3f8084b1ca",
+      "concurrent": [
+        "model-00019-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00019-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00020-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "e5a04dbde7f2023171f0f8cd3f3b1c081030915b260d7237162d560e2b85eb7e",
+      "concurrent": [
+        "model-00020-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00020-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00021-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "e64471bcf377010e5944c59eb096d0814925e906cfebca1d334abb2ea14611bb",
+      "concurrent": [
+        "model-00021-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00021-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00022-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "5e63491854834195552cd971b4c573ae0eadb10b8e54fe88beddc3cf4b10267d",
+      "concurrent": [
+        "model-00022-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00022-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00023-of-00048.safetensors",
+      "bytes": 7851356728,
+      "sha256": "6a964bc38087420c86796092cab4ffd87971b4b2bd0dd880e14311ed99c4f3a4",
+      "concurrent": [
+        "model-00023-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00023-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00024-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "8abccb5320f7a6e67a40ce4a732da73b4ed9bee6666169fc5bf642c17697b6fa",
+      "concurrent": [
+        "model-00024-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00024-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00025-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "a516325337f08e91389921e3228982b0c6bb08832553522882fbee0d9e79b674",
+      "concurrent": [
+        "model-00025-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00025-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00026-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "b2bc88a0e6b4cdba573c438084f59ce6a6396ddc539db15ae9dd2d82e8a99186",
+      "concurrent": [
+        "model-00026-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00026-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00027-of-00048.safetensors",
+      "bytes": 7845981032,
+      "sha256": "02989ac23f4f139f30ecc1f560382cabd898cc9b43485aa101c85f4101594886",
+      "concurrent": [
+        "model-00027-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00027-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00028-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "558cb5a8305e63a20fd56852835c041d19c9e870cc54c6001ac1bd9b8b3f955f",
+      "concurrent": [
+        "model-00028-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00028-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00029-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "f34217338b7aa9f3812b735623df8f91c8fa0bece6a011858aa106bddd2076d5",
+      "concurrent": [
+        "model-00029-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00029-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00030-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "85ababac7cdbe343f54af0230a28cb041360eddf69f115eda21b21853736bf2e",
+      "concurrent": [
+        "model-00030-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00030-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00031-of-00048.safetensors",
+      "bytes": 7845981032,
+      "sha256": "b41416467b66bd6c543ef6af1c899c7b1f3fd1b1296d52339058aee91e0b4279",
+      "concurrent": [
+        "model-00031-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00031-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00032-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "ae069288067045254e5bde553906ab4dd834d96b8701f08e3b95eb3f75261de7",
+      "concurrent": [
+        "model-00032-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00032-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00033-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "7a4fa159a5f6ac05d8a1fa8625be1fa8c826146c1298e239b3b8f568c75d2d02",
+      "concurrent": [
+        "model-00033-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00033-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00034-of-00048.safetensors",
+      "bytes": 7840405008,
+      "sha256": "7d4db1e4366f69ef09ed728a9ddddc82a23f346b594055053c455f77a0fce263",
+      "concurrent": [
+        "model-00034-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00034-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00035-of-00048.safetensors",
+      "bytes": 7820277576,
+      "sha256": "cc05de6fd4ccc5216e7078aaf8bfaeb5058116bba3860ade360ad989d1df389a",
+      "concurrent": [
+        "model-00035-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00035-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00036-of-00048.safetensors",
+      "bytes": 7814701560,
+      "sha256": "493b7cb41fbd34981d0f42a44322b162f523706715f59954fb30b7b2cb86a721",
+      "concurrent": [
+        "model-00036-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00036-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00037-of-00048.safetensors",
+      "bytes": 7814701560,
+      "sha256": "0e15906ffc6234e2418f049775179ff5cc3a52fafe8075fef171cba810b3209a",
+      "concurrent": [
+        "model-00037-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00037-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00038-of-00048.safetensors",
+      "bytes": 7814701560,
+      "sha256": "e9c8a5137e3e1c8e9eab5697a83a541ca1e7673eb2f535e806905be7618dddcd",
+      "concurrent": [
+        "model-00038-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00038-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00039-of-00048.safetensors",
+      "bytes": 7820277576,
+      "sha256": "178e51b64fda69e64eeddc0161679a3312496672a2cd561c97b21cb237031860",
+      "concurrent": [
+        "model-00039-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00039-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00040-of-00048.safetensors",
+      "bytes": 7814701560,
+      "sha256": "3e9acac08a10ed08601d3b2f9acf329d9116d225add2c8529fe42e6ed6fc3477",
+      "concurrent": [
+        "model-00040-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00040-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00041-of-00048.safetensors",
+      "bytes": 7814701560,
+      "sha256": "6b3319f7a55b8cc4fe048f5c57f0a45cda9b4cc594b88575ecf753a8fe65c9fa",
+      "concurrent": [
+        "model-00041-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00041-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00042-of-00048.safetensors",
+      "bytes": 7814701560,
+      "sha256": "2522eb7898976187b9d8eca8567aff6a5128a51a02974d7816430d08dfc30a4a",
+      "concurrent": [
+        "model-00042-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00042-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00043-of-00048.safetensors",
+      "bytes": 1323837648,
+      "sha256": "afccc545243348f851d20add636beeb6f4632c75626b455bfbc89ce4016b1f8e",
+      "concurrent": [
+        "model-00043-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00043-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00047-of-00048.safetensors",
+      "bytes": 52382361448,
+      "sha256": "a7701ce601a073bfe4c5595fe8fd764ccec3410097620bfc64922566021babe0",
+      "concurrent": [
+        "model-00047-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00047-of-00048.safetensors"
+      ]
+    },
+    {
+      "file": "model-00048-of-00048.safetensors",
+      "bytes": 52383791360,
+      "sha256": "c56acb05cb355a2726b16f5dbc59141c2cd639d99872fa7db63eb5ff935a2d24",
+      "concurrent": [
+        "model-00048-of-00048.safetensors"
+      ],
+      "release": [
+        "model-00048-of-00048.safetensors"
+      ]
+    }
+  ]
+}

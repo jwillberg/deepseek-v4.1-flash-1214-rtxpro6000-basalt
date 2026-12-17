@@ -1,0 +1,38 @@
+# Operations
+
+## Launch and placement
+
+Use the same Linux account for initialization, planning and serving. The wrapper maps the calling UID/GID into the service for key access and writable cache files. Check that the model file is readable. Keep your key private, use a dedicated service account and avoid changing the bind address. An existing model path must refer to a complete pack, not a sparse planning file.
+
+The Compose file assigns one host GPU and publishes only 127.0.0.1. In a separate proxy container, loopback means the proxy itself. For a containerized proxy, join both services to a private Docker network, use the service DNS name and keep API authentication on. The example uses no external network names or host-specific GPU identifiers.
+
+```bash
+./serve.sh plan
+./serve.sh start
+./serve.sh status
+docker compose exec heabsy nvidia-smi
+./serve.sh logs
+```
+
+The plan opens a CUDA context. Run it with the target card free before starting the service. When bringing a new image online, first record the old image ID and keep its pack and configuration. Stopping loses active requests and warm conversations. Drain traffic before restarting.
+
+## What changes performance
+
+- **Prefill.** A solo request can use chunks up to 32,768 tokens. The actual chunk size depends on memory and concurrent work. Larger chunks reduce how often offloaded expert weights must be fetched. This does not turn every operation into native FP4 math.
+- **Caching.** A long text turn can save one extra checkpoint near the end. Its position is aligned to 4,096 tokens, leaving 3,072–7,167 tokens before the turn boundary. Saving on every 4K boundary proved expensive. Short tails can cross a chunk boundary in a single read when no other slot is decoding. Restoring needs a previously saved state with an exact token prefix. Changes to tool schemas, system prompts or old messages can eliminate reuse.
+- **Memory.** The 8,192 MiB parked-conversation budget is shared across up to 32 entries. A 32,768 MiB free-memory floor can prevent saving another entry. The disk conversation tier is off. Engine logs can still be written under `.build/cache`. Protect them like other local operational data.
+- **Generation.** The patch specializes the DSpark bias calculation for one to four slots. The target model validates proposals. The 128 draft experts belong to the drafter. They are separate from the target model's 384 routed experts per layer.
+- **CPU.** The worker pool may spin while waiting. Compare token latency and cgroup throttling before increasing the worker count. Change one parameter at a time and repeat the same workload.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| GPU unavailable | Driver, Container Toolkit and selected host GPU. Check the device list inside a CUDA runtime container. |
+| Model fails to load | Inspect the first error in Compose logs, check the exact file path, permissions, model hashes and RAM limit. |
+| Host memory pressure or disk experts | Free host memory first. Review the placement plan and reduce concurrency or context if needed. Never assume that the host's entire RAM is available in the container. |
+| HTTP 401 | Read the key from the local key file. Recreating the file requires restarting the service to renew the bind mount. |
+| Slow follow-ups | Compare server prefill counts and restored tokens. Keep the beginning of the prompt stable and test a second turn within the same process. |
+| Failed build | Confirm x86-64, free Docker storage and network access to NVIDIA, Ubuntu, GitHub and Python packages. Try `JOBS=2 ./build.sh` for lower build memory use. |
+
+For a fresh build after changing the patch, move the existing `.build/basalt-0.8.0` source directory aside before rerunning the build. Do not move an active cache or any model files. The archive checks protect the downloaded archives. Use a clean checkout if a prepared source tree has been modified.

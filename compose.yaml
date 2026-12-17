@@ -1,0 +1,90 @@
+name: deepseek-basalt
+services:
+  heabsy:
+    image: deepseek-basalt:0.8.0-sm120-r6-source
+    pull_policy: never
+    restart: unless-stopped
+    stop_grace_period: 120s
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    cpus: ${CPU_LIMIT:-36}
+    mem_limit: ${RAM_LIMIT:-372g}
+    memswap_limit: ${RAM_LIMIT:-372g}
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU_ID:-0}"]
+              capabilities: [gpu]
+    ports:
+      - "127.0.0.1:${PORT:-8011}:8011"
+    volumes:
+      - type: bind
+        source: ${MODEL_FILE:-./models/Heabsy-1214-NVFP4-DSpark.basalt}
+        target: /models/target.basalt
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./secrets/api-key
+        target: /run/secrets/basalt-api-key
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./.build/cache
+        target: /data
+        bind: { create_host_path: false }
+    logging:
+      driver: json-file
+      options: { max-size: "30m", max-file: "5" }
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import json,urllib.request as u,sys; d=json.load(u.urlopen('http://127.0.0.1:8011/health',timeout=4));sys.exit(0 if d.get('loaded') and d.get('status')=='ok' else 1)"]
+      interval: 15s
+      timeout: 6s
+      start_period: 10m
+      retries: 4
+    command:
+      - serve
+      - --model
+      - /models/target.basalt
+      - --gpu
+      - "0"
+      - --kv
+      - fp8
+      - --kv-pool
+      - full
+      - --max-context
+      - "1048576"
+      - --ple-io
+      - ram
+      - --ram-reserve-mib
+      - "32768"
+      - --max-running
+      - "4"
+      - --pool-workers
+      - "${WORKERS:-28}"
+      - --spec
+      - "6"
+      - --suffix-draft
+      - "3"
+      - --draft-experts
+      - "128"
+      - --conversation-cache-mib
+      - "8192"
+      - --conversation-cache-slots
+      - "32"
+      - --conversation-cache-min-free-mib
+      - "32768"
+      - --conversation-cache-disk-mib
+      - "0"
+      - --host
+      - 0.0.0.0
+      - --api-key-file
+      - /run/secrets/basalt-api-key
+      - --port
+      - "8011"
+      - --health-loading
+      - "503"
+      - --alias
+      - heabsy-local

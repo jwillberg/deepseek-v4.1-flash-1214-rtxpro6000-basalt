@@ -1,0 +1,18 @@
+{
+  "path": "Heabsy-1214-NVFP4-DSpark.basalt",
+  "size": 427427364227,
+  "commit": "bd544f463f8eafdd5488bde7c9dd9bf0ce9f7b72",
+  "sections": {
+    "tokenizer/chat_template.jinja": "84e42b896953316f4a4713d961219ae9c7ea77effa90fdea189ede586f765ebb",
+    "tokenizer/merges.txt": "547bace837acea98652eef5669c9b01cee1c73ad1d2a44d6fdce9e6a81c22147",
+    "tokenizer/token_type.json": "0a61021438e5ce6041133495f18fc360a6587aea748b17d953f552d2119ba51e",
+    "tokenizer/tokenizer.json": "f2dd2564efc932af1c394e9d5cc3fc384e4fe7432baedc478db1baa0e4b72990",
+    "tokenizer/vocab.json": "2f0bf5b31f4aa191d5d0d78291927a4f28c9ceb498a5e345b97e926c4cb99c1a",
+    "experts": "ada4f19ada225c2d3e7493dea081a303e1692b3c6f1d2ba134c68a8444bc90ee",
+    "experts.layout": "106ecef9ccbfebd7df70e31abe45621ceca8e77713a9179056090f3646abdf3e",
+    "engram": "34c20b3446aa68b2714f901a931734cbf2ddaa4d4e2ef66dbcda5e6efd4b1d03",
+    "gguf": "39c73f339e0748edcaf846d6cd652a193cdf093f010a8cff0fde2e7d0ce864fb",
+    "dspark/gguf": "0b53005b39b0ef643b9b75c36a3c0283a80ad12da29f258e52f437021113c011",
+    "meta": "bc94d28dfa0cc5b88c2101fa8cc80a961e697f05de5c721d73a702d5e65f6687"
+  }
+}

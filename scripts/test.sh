@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scripts/sources.sh
+docker compose config -q
+python3 -m compileall -q scripts bench
+python3 scripts/test_client.py
+python3 scripts/nvfp4_bridge.py --old .build/basalt-0.7.3 --new .build/basalt-0.8.0 --test
+python3 - <<'PY'
+import json
+from pathlib import Path
+plan=json.loads(Path("shards.json").read_text())
+ref=json.loads(Path("reference.json").read_text())
+assert len({r["file"] for r in plan["shards"]})==44
+assert plan["commit"]==ref["commit"]
+assert all(len(r["sha256"])==64 and r["bytes"]>0 for r in plan["shards"])
+conf=json.loads(__import__("subprocess").check_output(["docker","compose","config","--format","json"]))
+service=conf["services"]["heabsy"]
+assert service["ports"][0]["host_ip"]=="127.0.0.1"
+assert len(service["deploy"]["resources"]["reservations"]["devices"][0]["device_ids"])==1
+assert "--route-tail-skip" not in service["command"]
+print("Manifest and deployment checks passed")
+PY

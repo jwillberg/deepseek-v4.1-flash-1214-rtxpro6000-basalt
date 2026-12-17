@@ -1,0 +1,432 @@
+--- a/src/models/deepseek41/ops_kernels.cpp
++++ b/src/models/deepseek41/ops_kernels.cpp
+@@ -487,7 +487,7 @@
+     r.caches = caches;
+     // beside the homes a prompt keeps the full context's caches and a kHomeChunk chunk, and a shorter prompt (whose
+     // caches are small) the largest chunk the context allows
+-    const uint64_t prompt_room = std::max(caches + prefillp::workspace_bytes(d, prefillp::kHomeChunk),
++    const uint64_t prompt_room = std::max(caches + prefillp::workspace_bytes(d, prefillp::kMaxChunk),
+                                           prefillp::workspace_bytes(d, (int) std::min<int64_t>(prefillp::kMaxChunk, context())));
+     r.homes = prompt_room + prefillp::ahead_bytes(d) + prefillp::kMargin + mod_room + (card == 0 && pack_.vision.bytes ? kVisionRoom : 0);
+     r.beside_homes = prefillp::workspace_bytes(d, prefillp::kShortChunk) + prefillp::kShortMargin;
+--- a/src/models/deepseek41/prefill_plan.hpp
++++ b/src/models/deepseek41/prefill_plan.hpp
+@@ -11,7 +11,7 @@
+ 
+ namespace basalt::models::deepseek41::prefillp {
+ 
+-constexpr int kMaxChunk = 16384;
++constexpr int kMaxChunk = 32768;
+ constexpr int kHomeChunk = 8192;                   // the chunk a prompt keeps at the full context beside a tier's homes
+ constexpr int kMinChunk = 256;
+ constexpr int kGridChunk = 4096;                   // the canonical grid of a slot's prompt reads: its chunks end at multiples of it
+@@ -19,7 +19,7 @@
+ constexpr uint64_t kShortMargin = 1ull << 28;      // ... and after a short one's, whose memory the tier plans for
+ constexpr int64_t kKeepPositions = 32768;          // a new sequence keeps the caches of this many positions
+ constexpr uint64_t kTrimBytes = 256ull << 20;      // ... and gives back the rest only when it is at least this much
+-constexpr int64_t kStageRows = 16384;              // (token, slot) rows one expert launch handles
++constexpr int64_t kStageRows = 32768;              // (token, slot) rows one expert launch handles
+ constexpr int kStageExperts = 32;                  // experts staged per launch, two launches in flight
+ constexpr int kRing = 5;                           // layers of file experts read ahead
+ constexpr int kRingPieces = kRing * 48;            // most experts the pinned ring of those reads holds
+--- a/src/models/deepseek41/session_internal.hpp
++++ b/src/models/deepseek41/session_internal.hpp
+@@ -200,10 +200,10 @@
+     std::vector<CardKv> kv_unmapped_by_card() const override;
+     // A slot's prompt reads in chunks of the canonical grid. The prompt path shares the expert tier, the CPU pool and the
+     // second cards' shares with the windows, so every chunk reads on the serving thread and the windows run between chunks.
+-    // While no other slot is decoding, keep the wider kHomeChunk grid (8192) so solo reads on slots >= 1 do not stream
++    // While no other slot is decoding, keep the wider kMaxChunk grid (32768) so solo reads on slots >= 1 do not stream
+     // RAM experts twice as often while still honouring BYIELD boundaries.
+-    int prefill_window_rows() const override { return prefillp::kGridChunk; }
+-    int prefill_alone_rows() const override { return prefillp::kHomeChunk; }
++    int prefill_window_rows() const override { return prefillp::kHomeChunk; }
++    int prefill_alone_rows() const override { return prefillp::kMaxChunk; }
+     int prefill_beside_rows() const override { return std::numeric_limits<int>::max(); }
+ 
+     // ---- batch windows (docs/architecture/batching.md): several sessions' windows in one pass through the weights, on this
+--- a/src/program/serve/prompt_handles.cpp
++++ b/src/program/serve/prompt_handles.cpp
+@@ -34,7 +34,11 @@
+         }
+         out[b].match = match;
+         out[b].turn = !media && match > 0 && match < out[b].held &&
+-                      basalt::core::conversation_keeps_latest_turn(cks, match);
++                      (basalt::core::conversation_keeps_latest_turn(cks, match) ||
++                       basalt::core::conversation_keeps_anchor(cks, match) ||
++                       std::any_of(cks.begin(), cks.end(), [&](const ConvCheckpoint& c) {
++                           return c.source == ConvCheckpoint::kPeriodic && (int64_t)c.ids.size() == match;
++                       }));
+     }
+     return out;
+ }
+--- a/src/program/serve/prompt_parts.hpp
++++ b/src/program/serve/prompt_parts.hpp
+@@ -83,22 +83,36 @@
+     return at > floor && at < below ? at : -1;
+ }
+ 
+-/// The oldest non-root checkpoint, leaving retained media boundaries in place while turn ends rotate.
++/// The oldest non-root checkpoint, leaving retained media boundaries and the chain's anchor (the turn end the next user
++/// turn resumes from, ConversationCheckpoint::anchor) in place while turn ends rotate.  With nothing else left, the
++/// oldest that is not the root.
+ template <class Checkpoint>
+ size_t slot_checkpoint_victim(const std::vector<Checkpoint>& checks, int64_t media_a = -1, int64_t media_b = -1) {
+     size_t root = 0;
+     for (size_t i = 1; i < checks.size(); ++i)
+         if (checks[i].ids.size() < checks[root].ids.size()) root = i;
+-    size_t oldest = checks.size();
+-    for (size_t i = 0; i < checks.size(); ++i)
+-        if (i != root && (int64_t) checks[i].ids.size() != media_a && (int64_t) checks[i].ids.size() != media_b &&
++    size_t oldest = checks.size(), any = checks.size();
++    for (size_t i = 0; i < checks.size(); ++i) {
++        if (i == root) continue;
++        if (any == checks.size() || checks[i].ids.size() < checks[any].ids.size()) any = i;
++        if ((int64_t) checks[i].ids.size() != media_a && (int64_t) checks[i].ids.size() != media_b && !checks[i].anchor &&
+             (oldest == checks.size() || checks[i].ids.size() < checks[oldest].ids.size())) oldest = i;
+-    return oldest;
++    }
++    return oldest < checks.size() ? oldest : any;
++}
++
++/// The turn checkpoint at `to` becomes the chain's anchor (ConversationCheckpoint::anchor), the only one: its request did
++/// not continue the conversation the chain holds token for token, so a run of exact continuations (tool calls) starts at
++/// it.  A request that continues the held conversation exactly leaves the anchor where it is.
++template <class Checkpoint>
++void mark_turn_anchor(std::vector<Checkpoint>& checks, int64_t to) {
++    for (Checkpoint& c : checks) c.anchor = (int64_t) c.ids.size() == to && c.source == Checkpoint::kTurnEnd;
+ }
+ 
+ /// The checkpoints a batch slot keeps at admission, moved out of `checks`: the conversation's shortest (the system prompt,
+ /// which other requests may share) and its longest ones, conv_cache::kSlotCheckpoints in all (its next turn, and the
+-/// turn before it, where the next turn resumes when a side request ran in between).  Includes a checkpoint whose length
++/// turn before it, where the next turn resumes when a side request ran in between), and the anchor (one more), where
++/// the next user turn resumes after tool calls whose reasoning its history drops.  Includes a checkpoint whose length
+ /// equals `live.size()`, which is where `in_slot` admissions leave `live` when the turn checkpoint sits at `n - 1`
+ /// before any decode step runs.  `out` takes them shortest first, as a chain holds them (conv_cache.hpp); the others
+ /// stay in `checks`, in their order. Optional media boundaries share the existing pool budget.
+@@ -106,7 +120,7 @@
+ /// admission waits for its copy.
+ template <class Checkpoint, class IdsEqual>
+ void select_slot_checkpoints(std::vector<Checkpoint>& checks, const std::vector<int32_t>& live, IdsEqual ids_equal,
+-                             std::vector<Checkpoint>& out, int64_t media_a = -1, int64_t media_b = -1) {
++                             std::vector<Checkpoint>& out, int64_t media_a = -1, int64_t media_b = -1, size_t extra = 0) {
+     std::vector<size_t> on;   // the checkpoints on live's path
+     for (size_t i = 0; i < checks.size(); ++i) {
+         const Checkpoint& c = checks[i];
+@@ -116,14 +130,19 @@
+     if (on.empty()) return;
+     std::stable_sort(on.begin(), on.end(),
+                      [&](size_t a, size_t b) { return checks[a].ids.size() < checks[b].ids.size(); });
+-    constexpr size_t most = basalt::program::conv_cache::kSlotCheckpoints;
+-    std::vector<size_t> keep{on.front()};   // the root, then the longest ones
++    // the root and the longest ones; with an anchor past the root, one more
++    const bool anchored = std::any_of(on.begin() + 1, on.end(), [&](size_t i) { return checks[i].anchor; });
++    const size_t most = basalt::program::conv_cache::kSlotCheckpoints + (anchored ? 1 : 0) + extra;
++    std::vector<size_t> keep{on.front()};
+     for (size_t k = on.size() > most ? on.size() - (most - 1) : 1; k < on.size(); ++k) keep.push_back(on[k]);
+     // Optional media anchors share the existing checkpoint pool; pressure may evict them as usual.
+     for (const size_t i : on)
+         if (((int64_t) checks[i].ids.size() == media_a || (int64_t) checks[i].ids.size() == media_b) &&
+             std::find(keep.begin(), keep.end(), i) == keep.end())
+             keep.push_back(i);
++    // the anchor too: the next user turn resumes from it once the tool calls past it are dropped from the history
++    for (const size_t i : on)
++        if (checks[i].anchor && std::find(keep.begin(), keep.end(), i) == keep.end()) keep.push_back(i);
+     std::sort(keep.begin(), keep.end(), [&](size_t a, size_t b) { return checks[a].ids.size() < checks[b].ids.size(); });
+     for (const size_t i : keep) out.push_back(std::move(checks[i]));
+     std::sort(keep.begin(), keep.end());
+--- a/src/program/serve/request_finish.cpp
++++ b/src/program/serve/request_finish.cpp
+@@ -170,6 +170,7 @@
+             if (defer_read >= 0) {   // the slot reads the rest of the prompt in its windows, then takes the turn checkpoint
+                 sl.pend.assign(ids32.begin() + defer_read + 1, ids32.begin() + n);
+                 sl.pend_check = part_checkpoint(n - 1);
++                sl.pend_anchor = sl.pend_check && n - 1 == turn_at && turn_anchor;
+             }
+             sl.produced = batch_first ? 0 : 1;
+             sl.drawn0 = reply_drawn();
+@@ -202,7 +203,8 @@
+                                         return basalt::core::conversation_ids_equal(a, n_ids, b);
+                                     },
+                                     sl.checks, runtime_.req_imgs.size() > 1 ? runtime_.req_imgs.back().start : -1,
+-                                    media_end_boundary(runtime_.req_imgs, ids, runtime_.o.image_pad_id, runtime_.o.video_pad_id));
++                                    media_end_boundary(runtime_.req_imgs, ids, runtime_.o.image_pad_id, runtime_.o.video_pad_id),
++                                    std::min<size_t>(4, std::count_if(runtime_.checks.begin(), runtime_.checks.end(), [](const ConvCheckpoint& c) { return c.source == ConvCheckpoint::kPeriodic; })));
+             basalt::log::info("basalt batch", "slot %d takes %lld tokens (copied in %.1f ms)", runtime_.admit_slot,
+                          (long long) runtime_.live.size(), std::chrono::duration<double, std::milli>(Clock::now() - tc0).count());
+         }
+--- a/src/program/serve/request.hpp
++++ b/src/program/serve/request.hpp
+@@ -146,12 +146,16 @@
+     struct DoneCounts { int64_t hits = 0, lookups = 0, ram_blobs = 0, file_blobs = 0; double file_mb = 0; int64_t offloaded = 0; };
+     int64_t yielded_at{};
+     int yielded_slot{};
++    int64_t periodic_at{-1};
+     int64_t turn_at{};
++    /// The turn checkpoint at `turn_at` becomes the chain's anchor (ConversationCheckpoint::anchor): this request did
++    /// not continue the conversation it found token for token (it resumed from a checkpoint, or read from the start).
++    bool turn_anchor{};
+     int64_t root_at{};
+     int64_t media_at{};
+     int64_t media_prefix_at{};
+     /// Whether the read stops at `to` with a conversation checkpoint: the root, either edge of the last picture, the turn.
+-    bool part_checkpoint(int64_t to) const { return to == turn_at || to == root_at || to == media_at || to == media_prefix_at; }
++    bool part_checkpoint(int64_t to) const { return to == periodic_at || to == turn_at || to == root_at || to == media_at || to == media_prefix_at; }
+     int64_t at{};
+     int64_t fold_p0{};
+     /// A batch admission's short prompt part that its slot reads in the batch windows (BSlot::pend): its first position,
+--- a/src/program/serve/request_prefill.cpp
++++ b/src/program/serve/request_prefill.cpp
+@@ -96,6 +96,20 @@
+     prompt_parts_begin();
+     for (const int64_t to : {root_at, media_prefix_at, media_at, turn_at, n - 1}) {
+         if (to <= at) continue;
++        // Stop only at complete session states. A partial chunk may omit sliding-window layers.
++        if (to == turn_at && turn_checkpoint_at_last_token() && turn_end == n &&
++            runtime_.req_imgs.empty() && runtime_.o.prompt_cache >= 4) {
++            // One tail checkpoint only on long reads. A full grid would stream the cold experts
++            // again on every stop. Leave 3072..7167 tokens for edits at the end of the history.
++            constexpr int64_t grid = 4096;
++            if (to - at >= 32768) {
++                periodic_at = ((to - 3072) / grid) * grid;
++                const Flow step = read_to(periodic_at);
++                periodic_at = -1;
++                if (step == Flow::quit) break;
++                if (step != Flow::proceed) return step;
++            }
++        }
+         const Flow flow = read_to(to);
+         if (flow == Flow::quit) break;   // stopped while reading: the rest of the request runs, and ends as cancelled
+         if (flow != Flow::proceed) return flow;
+--- a/src/program/serve/request_restore.cpp
++++ b/src/program/serve/request_restore.cpp
+@@ -148,6 +148,24 @@
+     // the slot this request reads into: its own conversation is `live` already
+     own_slot = in_slot ? slot_b : runtime_.slot0_solo() ? 0 : -1;
+     if (runtime_.o.prompt_cache > 0 && want_cvec == runtime_.cvec_cached) respell_prompt();
++    // Diagnostic only. Raw token overlap does not imply reusable session state.
++    int64_t common = 0;
++    auto inspect_ids = [&](const std::vector<int32_t>& v) {
++        if ((int64_t)v.size() > common)
++            common = std::max(common, shared_start(ids32.data(), (int64_t)ids32.size(), v.data(), (int64_t)v.size()));
++    };
++    if (runtime_.live_ok) inspect_ids(runtime_.live);
++    for (const auto& c : runtime_.checks) inspect_ids(c.ids);
++    if (in_slot && runtime_.slot0_solo()) {
++        inspect_ids(solo_book.live);
++        for (const auto& c : solo_book.checks) inspect_ids(c.ids);
++    }
++    for (const auto& s : runtime_.bs) if (s.cached || s.active) {
++        inspect_ids(s.ids);
++        for (const auto& c : s.checks) inspect_ids(c.ids);
++    }
++    const auto slot_common = common;
++    runtime_.conversations->visit_ram_prefixes(inspect_ids);
+     if (runtime_.o.prompt_cache > 0 && want_cvec == runtime_.cvec_cached) {
+         if (runtime_.live_ok && starts_with(runtime_.live, runtime_.live_imgs)) { resume = (int64_t) runtime_.live.size(); from_live = true; }
+         for (const ConvCheckpoint& c : runtime_.checks)
+@@ -492,11 +510,17 @@
+         runtime_.checks.clear();
+     }
+     draft_begin();
++    // a request that continues the conversation it found exactly (tool calls: the client sends every reply back as it
++    // came, reasoning and all) leaves the anchor where the run began; any other starts a run at its own turn end
++    turn_anchor = !from_live || resume == 0 || (slot_source >= 0 && slot_ck != nullptr);
+     read_from = resume;
+     drop_stale_reuse();   // another session may have overwritten the cells since
+     runtime_.conversations->limit_reuse(read_from);
+     runtime_.pp_total = n;
+     runtime_.pp_from = read_from;
++    basalt::log::info("basalt cache", "slot=%d n=%lld common=%lld slot_common=%lld ram_match=%lld read_from=%lld remaining=%lld live=%d",
++        own_slot, (long long)n, (long long)common, (long long)slot_common, (long long)parked.tokens,
++        (long long)read_from, (long long)(n-read_from), int(from_live));
+     runtime_.pp_reached = read_from;
+     runtime_.pp_t0 = r0;
+     prompt_parts_reset();
+--- a/src/program/serve/runtime.cpp
++++ b/src/program/serve/runtime.cpp
+@@ -534,12 +534,18 @@
+     const bool has_media_end = media_end != media_prefix && std::any_of(sl.checks.begin(), sl.checks.end(), [&](const ConvCheckpoint& k) {
+         return (int64_t) k.ids.size() == media_end && k.imgs == sl.imgs;
+     });
+-    const size_t most =
+-        basalt::program::conv_cache::kSlotCheckpoints + (has_media_prefix ? 1 : 0) + (has_media_end ? 1 : 0);
++    // the anchor stays beside the root and the latest turn ends; a new one replaces it
++    if (sl.pend_anchor)
++        for (ConvCheckpoint& k : sl.checks) k.anchor = false;
++    const bool has_anchor = std::any_of(sl.checks.begin(), sl.checks.end(), [](const ConvCheckpoint& k) { return k.anchor; });
++    const size_t most = basalt::program::conv_cache::kSlotCheckpoints + (has_media_prefix ? 1 : 0) +
++                        (has_media_end ? 1 : 0) + (has_anchor ? 1 : 0) +
++                        std::min<size_t>(4, std::count_if(sl.checks.begin(), sl.checks.end(), [](const ConvCheckpoint& c) { return c.source == ConvCheckpoint::kPeriodic; }));
+     while (sl.checks.size() >= most) {
+         const size_t oldest = slot_checkpoint_victim(sl.checks, media_prefix, media_end);
+         sl.checks.erase(sl.checks.begin() + (std::ptrdiff_t) oldest);
+     }
++    c.anchor = sl.pend_anchor;
+     sl.checks.push_back(std::move(c));
+     trim_check_pool();
+     return true;
+--- a/src/program/serve/session_request_read.cpp
++++ b/src/program/serve/session_request_read.cpp
+@@ -240,9 +240,15 @@
+             // may still have it give way (BYIELD)
+             const int cur = rt_.active_slot();
+             const bool slot_idle = cur >= 0 && (size_t) cur < rt_.bs.size() && !rt_.bs[(size_t) cur].active;
++            // Avoid streaming the cold experts twice just to cross a 32K boundary.
++            // Keep the grid when another sequence decodes or a yielded chunk resumes.
++            const bool short_tail = at > 0 && text_end == to && to == turn_at && text_end - at <= 8192 &&
++                                    !rt_.batch_running() && !resumed_partial && !resumed_chunk &&
++                                    runtime_.req_imgs.empty() && ppl == nullptr &&
++                                    rt_.session().prefill_alone_rows() == 32768;
+             const PromptGridSlice gs = plan_prompt_grid(
+                 at, text_end,
+-                admission_gridded(rt_.batch_on(), runtime_.admit_slot, rt_.bs.size(), slot_idle, runtime_.o.prompt_cache),
++                !short_tail && admission_gridded(rt_.batch_on(), runtime_.admit_slot, rt_.bs.size(), slot_idle, runtime_.o.prompt_cache),
+                 rt_.batch_running(), rt_.session().prefill_window_rows(), rt_.session().prefill_alone_rows(),
+                 rt_.session().prefill_beside_rows(), one_part);
+             const int grid = gs.grid;
+@@ -343,10 +349,14 @@
+         if (image && at < to && can_yield && n - 1 - at > kWindowReadMax && yield_requested()) return park_prompt(0);
+     }
+     if (part_checkpoint(to) &&
+-        !rt_.checkpoint_at(to, to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids)) {
++        !rt_.checkpoint_at(to, to == periodic_at ? ConvCheckpoint::kPeriodic : to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids)) {
+         std::printf("ERR saving a conversation checkpoint failed: %s\n", runtime_.err.c_str());
+         return Flow::error;
+     }
++    if (part_checkpoint(to) && to == turn_at && to != root_at && turn_anchor) mark_turn_anchor(runtime_.checks, to);
++    if (part_checkpoint(to)) basalt::log::info("basalt cache", "checkpoint=%lld kind=%s count=%zu",
++        (long long)to, to == periodic_at ? "stride" : to == root_at ? "root" : turn_anchor ? "anchor" : "turn",
++        runtime_.checks.size());
+     if (after_image && can_yield && n - 1 - at > kWindowReadMax && !runtime_.halted() && yield_requested()) return park_prompt(0);
+     return Flow::proceed;
+ }
+--- a/src/program/serve/state.hpp
++++ b/src/program/serve/state.hpp
+@@ -467,6 +467,7 @@
+         // rows, then the turn checkpoint at the prompt's last token when `pend_check`
+         std::vector<int32_t> pend;
+         bool pend_check = false;
++        bool pend_anchor = false;   ///< that turn checkpoint becomes the chain's anchor (ConversationCheckpoint::anchor)
+         // the decode gap warnings (decode_gaps.hpp): the gap from this slot's previous emit.  Admission does
+         // `sl = BSlot{}`, which resets these: the first window after admission is never judged
+         bool gap_armed = false;
+--- a/include/basalt/core/conversation_cache.hpp
++++ b/include/basalt/core/conversation_cache.hpp
+@@ -268,6 +268,11 @@
+     /// The model's running state, its parts as the model names them.
+     CheckpointBytes state_a, state_b, state_c, state_d, state_e;
+     uint64_t used = 0; // upstream root-pinned/LRU checkpoint retention
++    /// The turn end where the chain's latest run of exact continuations began (a request that resumed from a
++    /// checkpoint, or read from the start): a template that keeps a turn's reasoning while tool calls go on and drops
++    /// it once the next user message comes renders that next turn's history the same only up to here.  A slot keeps it
++    /// beside its root and latest turn ends.  Not stored by the disk tier.
++    bool anchor = false;
+     // Ordinary layer-split checkpoints retain each device's running state.
+     // Whole-session parking is currently single-GPU and rejects these parts.
+     std::vector<ConversationCheckpoint> stage_parts;
+@@ -293,6 +298,16 @@
+     return turn > root;
+ }
+ 
++// The first `kept` tokens of a prompt, which the chain's conversation holds, reach the chain's anchor
++// (ConversationCheckpoint::anchor): the next user turn after a run of tool calls whose reasoning the template has since
++// dropped.  It continues that conversation from the anchor, though turn ends past it (the tool calls' own) are not on
++// its path.
++inline bool conversation_keeps_anchor(const std::vector<ConversationCheckpoint>& checkpoints, int64_t kept) {
++    for (const auto& c : checkpoints)
++        if (c.anchor && c.source == ConversationCheckpoint::kTurnEnd && (int64_t) c.ids.size() <= kept) return true;
++    return false;
++}
++
+ // Identity-layout K/V pages and completed indexer rows. For streamed layers the
+ // source is the authoritative host pool, NOT the replaceable VRAM slots.
+ struct ConversationKv {
+@@ -570,6 +585,13 @@
+                budgeted_bytes() <= budget_ - held - incoming - prefault_bytes();
+     }
+ 
++    template<class F> void visit_ram_prefixes(F inspect) const {
++        for (const auto& entry : entries_) {
++            inspect(entry.live.ids);
++            for (const auto& c : entry.checkpoints) inspect(c.ids);
++        }
++    }
++
+     template<class Token>
+     Match best(const std::vector<Token>& prompt, const std::vector<ConversationImageKey>& images, bool cvec) const {
+         Match best;
+--- a/src/models/deepseek41/dspark_kernels.cu
++++ b/src/models/deepseek41/dspark_kernels.cu
+@@ -3,7 +3,7 @@
+ 
+ #include "basalt/kernels/mxfp4_scale.hpp"
+ #include "basalt/kernels/q8_1_fm.cuh"
+-#include "../../kernels/cuda/philox.cuh"
++#include "kernels/cuda/philox.cuh"
+ 
+ #include <cuda_fp16.h>
+ #include <cuda_runtime.h>
+@@ -256,6 +256,45 @@
+ }
+ 
+ // One warp per vocab row; a lane takes 8 consecutive ranks (one 16-byte load).
++// Compile in the original dspark_kernels.cu translation unit for the isolated experiment.
++// Each lane reads its eight w1 values once. Keep the 256-term dot product order unchanged.
++template<int S>
++__global__ void lab_bias_small(const uint16_t* __restrict__ w2, const float* __restrict__ w1,
++                              const float* __restrict__ logits, int V, int n, int step, float* __restrict__ col) {
++    const int row = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
++    const int lane = threadIdx.x & 31;
++    if (row >= V) return;
++    const uint4 q = *reinterpret_cast<const uint4*>(w2 + (size_t)row * 256 + lane * 8);
++    const unsigned words[4]={q.x,q.y,q.z,q.w};
++#pragma unroll
++    for(int s=0; s<S; ++s) {
++        const float4* r=reinterpret_cast<const float4*>(w1+s*256+lane*8);
++        const float4 a=r[0], b=r[1];
++        const float v[8]={a.x,a.y,a.z,a.w,b.x,b.y,b.z,b.w};
++        float acc=0.f;
++#pragma unroll
++        for(int j=0;j<4;++j) {
++            acc += __uint_as_float(words[j]<<16)*v[2*j];
++            acc += __uint_as_float(words[j]&0xffff0000u)*v[2*j+1];
++        }
++        acc=warp_sum(acc);
++        if(!lane) col[(size_t)s*V+row]=logits[((size_t)s*n+step)*V+row]+acc;
++    }
++}
++static bool lab_bias_dispatch(const uint16_t* w2,const float* w1,const float* logits,int V,int S,int n,int step,float* col,void* stream) {
++    if ((reinterpret_cast<uintptr_t>(w1)&15u)!=0 || V<=0) return false;
++    switch(S){
++#define LAB_SHAPE(N) case N: lab_bias_small<N><<<(V+7)/8,256,0,(cudaStream_t)stream>>>(w2,w1,logits,V,n,step,col); break;
++        LAB_SHAPE(1)
++        LAB_SHAPE(2)
++        LAB_SHAPE(3)
++        LAB_SHAPE(4)
++#undef LAB_SHAPE
++        default:return false;
++    }
++    return true;
++}
++
+ __global__ void k_markov_bias(const uint16_t* __restrict__ w2, const float* __restrict__ w1p,
+                               const float* __restrict__ logits, int n_vocab, float* __restrict__ col) {
+     __shared__ float p[kMarkovRank];
+@@ -589,6 +628,7 @@
+ 
+ void dspark_markov_bias(const uint16_t* w2, const float* w1p, const float* logits, int n_vocab, float* col,
+                         void* stream) {
++    if (lab_bias_dispatch(w2,w1p,logits,n_vocab,1,1,0,col,stream)) { check("sm120_small_bias"); return; }
+     k_markov_bias<<<(n_vocab * 32 + 255) / 256, 256, 0, (cudaStream_t) stream>>>(w2, w1p, logits, n_vocab, col);
+     check("dspark_markov_bias");
+ }
+@@ -597,6 +637,7 @@
+                               int slot_logit_rows, int step_i, float* col_batch, void* stream) {
+     if (n_slots < 1 || n_slots > kDsparkMaxBatchSlots)
+         throw std::invalid_argument("dspark_markov_bias_batch: n_slots");
++    if (lab_bias_dispatch(w2,w1p_batch,logits,n_vocab,n_slots,slot_logit_rows,step_i,col_batch,stream)) { check("sm120_small_bias"); return; }
+     k_markov_bias_batch<<<(n_vocab * 32 + 255) / 256, 256, 0, (cudaStream_t) stream>>>(
+         w2, w1p_batch, logits, n_vocab, n_slots, slot_logit_rows, step_i, col_batch);
+     check("dspark_markov_bias_batch");
