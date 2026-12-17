@@ -1,5 +1,11 @@
 # Operations
 
+## Host memory
+
+The recommended host has **512 GiB RAM** and one GPU with **96 GB VRAM**. The estimated **384 GiB minimum** assumes a dedicated inference host. We have not tested that capacity. The DeepSeek container used **334.7 GiB** in one observation, including 230.6 GiB for experts and 97.3 GiB for Engram. This measurement excludes the host OS and other services. Peak use can be higher.
+
+On a 384 GiB host the default 372 GiB container limit leaves little room for the OS if the container reaches its limit. Check `free -h` and `./serve.sh plan` before launch. Confirm zero disk experts, then monitor `docker stats` and swap during concurrent long prompts. If memory pressure appears, stop the test and reassess placement before using this configuration in production.
+
 ## Launch and placement
 
 Use the same Linux account for initialization, planning and serving. The wrapper maps the calling UID/GID into the service for key access and writable cache files. Check that the model file is readable. Keep your key private, use a dedicated service account and avoid changing the bind address. An existing model path must refer to a complete pack, not a sparse planning file.

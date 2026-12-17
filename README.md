@@ -12,11 +12,14 @@ In one reference run a cold 100,181-token prompt reached **5,058 prefill tokens/
 |---|---|
 | GPU | One NVIDIA RTX PRO 6000 Blackwell Server Edition, SM120, 96 GB. Start with the card free. Older RTX 6000 and RTX 6000 Ada cards differ. |
 | Host | Linux x86-64, 64 vCPUs on the reference host. Use a high-bandwidth CPU with AVX-512, populated memory channels and a fast PCIe link. The container has a 36 CPU quota and 28 pool workers. |
-| RAM | Plan for 512 GiB installed. The reference container limit is 372 GiB. Keep swap out of the inference path. A smaller host requires its own placement test. |
+| **Minimum RAM (estimated)** | **384 GiB** for a dedicated DeepSeek inference host. Untested at this capacity. See [memory checks](docs/operations.md#host-memory). |
+| **Recommended RAM** | **512 GiB**. Budget separately for other models and services. |
+| **Measured RAM usage** | **334.7 GiB** for the DeepSeek container at one point in time, with a 372 GiB container limit. Usage varies with workload. |
+| **VRAM** | **96 GB** on a single RTX PRO 6000 Blackwell. |
 | Storage | The final model alone occupies 398.1 GiB. Allow at least 450 GiB free with an existing pack, plus Docker space. For conversion, budget **1.7 TiB free** on a local filesystem, plus Docker space. |
 | Software | NVIDIA driver compatible with CUDA 13, NVIDIA Container Toolkit, Docker Engine with Compose v2 or newer, Bash, curl, tar, patch, Python 3.12 and venv. The original host used driver 595.104.02. |
 
-These are deployment targets. Lower hardware limits have not been established. The service can use one card in a multi-GPU machine by selecting its index or UUID.
+The RAM figures apply to inference with the prepared model. The minimum has not been validated on a 384 GiB host. The service can use one card in a multi-GPU machine by selecting its index or UUID.
 
 ## Quick start
 
