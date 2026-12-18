@@ -1,0 +1,555 @@
+--- a/include/basalt/admit61.inc
++++ b/include/basalt/admit61.inc
+@@ -1,75 +1,130 @@
+-// Short text prefill only. GPU1 reference profile, DeepSeek 1214.
+ static void admit61(Runtime& rt,uint64_t lead,const std::string& cmd,std::string& info61) {
+     using namespace basalt::models::deepseek41;
+     auto off=cmd.find(" pack61=");
+     if(off==std::string::npos||rt.bs.size()!=4||!rt.slot0_solo()||rt.o.prompt_cache<=0||rt.asleep)return;
+ 
+-    for(auto& sl:rt.bs)if(sl.active||sl.swapped||sl.partial)return;
++    auto skip=[](int line){fprintf(stderr,"ADMIT77 bypass %d\n",line);};
++    for(auto& sl:rt.bs)if(sl.swapped||sl.partial)return skip(__LINE__);
+     std::vector<int> free;
+     for(int j=0;j<(int)rt.bs.size();j++){
+         auto& sl=rt.bs[j];
+-        if(!rt.idle_ids(j)&&!sl.cached&&sl.checks.empty()&&rt.slot_ready(j)&&(j||(!rt.live_ok&&rt.checks.empty())))free.push_back(j);
++        if(!sl.active&&!rt.idle_ids(j)&&!sl.cached&&sl.checks.empty()&&rt.slot_ready(j)&&(j||(!rt.live_ok&&rt.checks.empty())))free.push_back(j);
+     }
+     auto* sr=dynamic_cast<SessionRuntime*>(&rt);
+     if(sr&&rt.conversations&&rt.conversations->enabled()){
+-        for(int j=0;j<4;j++)if(rt.slot_ready(j)&&rt.idle_ids(j)&&rt.idle_ids(j)->size()<16384 &&
++        for(int j=0;j<4;j++)if(rt.slot_ready(j)&&rt.idle_ids(j)&&rt.idle_ids(j)->size()<131072 &&
+           !(j==0&&rt.live_ok&&rt.bs[j].cached))free.push_back(j);
+     }
+-    if(free.size()<2)return;
++    if(free.size()<2)return skip(__LINE__);
+     std::vector<uint64_t> handles{lead};
+     std::istringstream words(cmd.substr(off+8));
+     uint64_t h;
+     while(handles.size()<free.size()&&words>>h)if(std::find(handles.begin(),handles.end(),h)==handles.end())handles.push_back(h);
+-    if(handles.size()<2)return;
++    if(handles.size()<2)return skip(__LINE__);
+     std::vector<std::vector<int32_t>> prompts,heads;
+     std::vector<Session*> slots;
+-    int total=0;
++    int total=0,jumbo61=0;
+     for(uint64_t id:handles){
+         std::vector<int32_t> v;
+         {
+             std::lock_guard<std::mutex> lk(rt.gent_mu);
+             auto it=rt.prompts.find(id);
+-            if(it==rt.prompts.end()||it->second.media)return;
++            if(it==rt.prompts.end()||it->second.media)return skip(__LINE__);
+             v=it->second.ids;
+         }
+-        if(v.size()<320||v.size()>8192||std::any_of(v.begin(),v.end(),[&](int32_t t){return t<0||t>=rt.n_vocab;}))return;
+-        for(auto& m:rt.slot_meets(v,false))if(m.match>0)return;
+-        if(rt.conversations && rt.conversations->best(v,{},true).tokens>0)return;
+-        if(std::find(prompts.begin(),prompts.end(),v)!=prompts.end())return;
++        if(v.size()<320||v.size()>131072||std::any_of(v.begin(),v.end(),[&](int32_t t){return t<0||t>=rt.n_vocab;}))return skip(__LINE__);
++        for(auto& m:rt.slot_meets(v,false))if(m.match>0)return skip(__LINE__);
++        if(rt.conversations && rt.conversations->best(v,{},true).tokens>0)return skip(__LINE__);
++        if(std::find(prompts.begin(),prompts.end(),v)!=prompts.end())return skip(__LINE__);
+         std::vector<int64_t> wide(v.begin(),v.end());
+         int n=(int)v.size()-1;
+         const auto turn=turn_boundary(wide,n,0,rt.o.turn_token,rt.o.reply_role_token,true);
+         if(turn>0 && turn<n)n=(int)turn-1;
+         if(n<256||v.size()-n>64)break;
+-        if(n+total>8192)break;
+-        if(root_boundary(wide,n,rt.o.turn_token,rt.o.reply_role_token,rt.o.prompt_cache_root,rt.o.system_role_token)>0)return;
++        if(v.size()>=65536){
++            if(jumbo61==0&&total>0)break;
++            jumbo61=1;
++        }else if(jumbo61||n+total>8192)break;
++        if(root_boundary(wide,n,rt.o.turn_token,rt.o.reply_role_token,rt.o.prompt_cache_root,rt.o.system_role_token)>0)return skip(__LINE__);
+         int b=free[slots.size()];
+         auto* q=cast61(&rt.slot_session(b));
+-        if(!q)return;
++        if(!q)return skip(__LINE__);
+         slots.push_back(q);
+         heads.emplace_back(v.begin(),v.begin()+n);
+         prompts.push_back(std::move(v));total+=n;
+     }
+-    if(slots.size()<2)return;
+-    if(total<=2048)return;
++    if(slots.size()<2)return skip(__LINE__);
++    if(total<=2048|| (jumbo61 && slots.size()<2))return skip(__LINE__);
++    if(jumbo61){
++        const int stop=((int(heads.front().size())-3072)/4096)*4096;
++        if(!(sr && sr->batch_running()) || slots.size()>3 || rt.o.prompt_cache<4)return skip(__LINE__);
++        for(const auto& v:heads)if(((int(v.size())-3072)/4096)*4096!=stop)return skip(__LINE__);
++        if(!sr)return skip(__LINE__);
++        fprintf(stderr,"ADMIT62 peers=%zu each=%zu\n",heads.size(),heads[0].size());
++    }
+     auto at=std::chrono::steady_clock::now();
+     for(size_t j=0;j<slots.size();j++){
+         int b=free[j];
+         if(!rt.idle_ids(b))continue;
+         sr->park_idle_slot(b==0&&rt.live_ok?-1:b);
+-        if(rt.idle_ids(b)||rt.bs[b].cached||!rt.bs[b].checks.empty()||(b==0&&rt.live_ok))return;
++        if(rt.idle_ids(b)||rt.bs[b].cached||!rt.bs[b].checks.empty()||(b==0&&rt.live_ok))return skip(__LINE__);
+     }
+-    for(size_t j=0;j<slots.size();j++)if(!rt.slot_session(free[j]).kv_back(heads[j].size()+64).ok())return;
++    for(size_t j=0;j<slots.size();j++)if(!rt.slot_session(free[j]).kv_back(heads[j].size()+64).ok())return skip(__LINE__);
+     std::string err;
+ 
+-    if(!group61(slots,heads,err)){
+-        fprintf(stderr,"GROUP61 fallback %s\n",err.c_str());return;
++    // save only complete states; drain before moving or discarding a chain.
++    std::vector<ConvCheckpoint> saved;
++    Stride63 callback=[&](int pos){
++        saved.resize(slots.size());
++        for(size_t j=0;j<slots.size();++j){
++            rt.ckd_finish();
++            if(!rt.capture_check(rt.slot_session(free[j]),pos,ConvCheckpoint::kPeriodic,heads[j].data(),{},saved[j])){
++                rt.ckd_finish();return false;
++            }
++            saved[j].used=++rt.check_clock;
++            rt.bs[free[j]].checks.push_back(std::move(saved[j]));
++            rt.ckd_finish();
++            if(rt.bs[free[j]].checks.empty())return false;
++            saved[j]=std::move(rt.bs[free[j]].checks.back());
++            rt.bs[free[j]].checks.pop_back();
++        }
++        fprintf(stderr,"STRIDE63 pos=%d slots=%zu bytes_each=%zu\n",pos,slots.size(),saved.front().state_a.size());
++        return true;
++    };
++    bool checkpoint=jumbo61 && rt.o.prompt_cache>=4;
++    if(!jumbo61 && (sr && sr->batch_running()))return;
++    Tick77 tick=[&](int millis){
++        if(!sr || !sr->batch_running())return true;
++        const auto start=std::chrono::steady_clock::now();
++        const int budget=std::min(1200,std::max(80,millis/3));
++        do{
++            if(!sr->read_window_ready())break;
++            if(!sr->next_batch_window())return false;
++        }while(std::chrono::steady_clock::now()-start<std::chrono::milliseconds(budget));
++        return sr->drain_split_pipeline()&&!sr->halted();
++    };
++    tick77=jumbo61?&tick:nullptr;
++    save63=checkpoint?&callback:nullptr;
++    pair_rows77=16384;
++    bool complete=group61(slots,heads,err);
++    if(!complete && jumbo61 && err.rfind("margin free=",0)==0 && saved.empty()){
++        fprintf(stderr,"ADMIT77 retry width=13312 %s\n",err.c_str());
++        pair_rows77=13312;
++        err.clear();
++        complete=group61(slots,heads,err);
++    }
++    pair_rows77=16384;
++    save63=nullptr;tick77=nullptr;
++    if(!complete){
++        fprintf(stderr,"GROUP61 fallback %s\n",err.c_str());return skip(__LINE__);
+     }
+     for(size_t j=0;j<slots.size();j++){
+         auto& sl=rt.bs[free[j]];
++        if(!saved.empty())sl.checks.push_back(std::move(saved[j]));
+         sl.ids=std::move(heads[j]);sl.cached=true;sl.cvec=true;sl.imgs.clear();
+         sl.partial=true;sl.partial_prompt=std::move(prompts[j]);sl.partial_imgs.clear();sl.partial_from0=true;sl.partial_chunk=0;
+     }
++    if(!saved.empty())rt.trim_check_pool();
+     info61=" g61="+std::to_string(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-at).count());
+     for(size_t j=0;j<slots.size();j++)info61+=","+std::to_string(handles[j]);
+     fprintf(stderr,"GROUP61 done slots=%zu rows=%d ms=%.2f\n",slots.size(),total,
+--- a/include/basalt/group61.hpp
++++ b/include/basalt/group61.hpp
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <functional>
+ #include <vector>
+ #include <cstdint>
+ #include <string>
+@@ -6,13 +7,23 @@
+ namespace basalt::models::deepseek41 {
+ class LayerOps;
+ class Session;
+-struct Span61 { LayerOps* ops; int begin, count; };
++struct Span61 { LayerOps* ops; int begin, count; const int32_t* origin; int at=0; int owner=0; };
+ struct Group61 {
+     std::vector<Span61> spans;
+-    int total=0;
++    int total=0,offset=0; bool far=false,last=false;
+ };
+ inline thread_local const Group61* active61=nullptr;
+ Session* cast61(basalt::model::ModelSession* s);
++inline thread_local int pair_rows77=16384;
++using Tick77=std::function<bool(int)>;
++inline thread_local const Tick77* tick77=nullptr;
++using Stride63=std::function<bool(int)>;
++inline thread_local const Stride63* save63=nullptr;
+ bool group61(std::vector<Session*> sessions, const std::vector<std::vector<int32_t>>& prompts, std::string& err);
+ }
+ 
++
++namespace basalt::models::deepseek41 {
++inline thread_local void* scratch_owner62=nullptr;
++inline thread_local int scratch_mode62=0;
++}
+--- a/include/basalt/session61.inc
++++ b/include/basalt/session61.inc
+@@ -1,4 +1,3 @@
+-// Short text prefill only. GPU1 reference profile, DeepSeek 1214.
+ Session* cast61(basalt::model::ModelSession* s){return dynamic_cast<Session*>(s);}
+ // Only called by the single engine control thread on unused, cold text slots.
+ bool group61(std::vector<Session*> slots,const std::vector<std::vector<int32_t>>& ids,std::string& err){
+@@ -7,16 +6,23 @@
+     if(s.nc_!=1||s.split_||s.g_.n_embd!=5120||s.g_.n_ff_exp!=2304||s.g_.n_used!=6){if(err.empty())err="state "+std::to_string(__LINE__);return false;}
+     core::OnDevice here(s.cs_[0].dev);
+     Group61 plan;
++    const int limit=ids.front().size();
++    const bool big=limit>=65500;
++    const int width = big ? pair_rows77 : 8192;
++    const int group_cap = big ? 2 * width : 8192;
++    if (big && (!save63 || slots.size()>3)) return false;
++    if(big && (s.g_.n_layers!=40))return false;
++    struct EndSharing {~EndSharing(){scratch_mode62=0;scratch_owner62=nullptr;}} clean;
+     std::vector<int32_t> packed;
+     for(size_t j=0;j<slots.size();j++){
+         auto* q=slots[j];
+         if(!q||&q->m_!=&s.m_||q->in_prompt_||q->split_||q->nc_!=1||(q->prefill_&&!q->short_prompt_)||
+            (q->drafter_&&q->drafter_->device()!=s.cs_[0].dev)){if(err.empty())err="state "+std::to_string(__LINE__);return false;}
+-        int n=(int)ids[j].size();
+-        if(n<256||n>8192||plan.total+n>8192){if(err.empty())err="state "+std::to_string(__LINE__);return false;}
++        int n=big?width:(int)ids[j].size();
++        if(n<256||n>width||(!big && plan.total+n>group_cap)){if(err.empty())err="state "+std::to_string(__LINE__);return false;}
+         for(auto& span:plan.spans)if(span.ops==q->op_[0].get()){if(err.empty())err="state "+std::to_string(__LINE__);return false;}
+-        plan.spans.push_back({q->op_[0].get(),plan.total,n});plan.total+=n;
+-        packed.insert(packed.end(),ids[j].begin(),ids[j].end());
++        plan.spans.push_back({q->op_[0].get(),plan.total,n,ids[j].data(),0,(int)j});plan.total+=n;
++
+     }
+     for(auto* q:slots){
+         q->release_short_prompt();q->settle_tier();q->sync_rewind(0);q->hist_.clear();
+@@ -24,13 +30,15 @@
+         q->reopen_plan_=0;q->set_control_vector(true);q->op_[0]->reset();
+         if(cudaStreamSynchronize(q->stream_on(0))!=cudaSuccess){if(err.empty())err="state "+std::to_string(__LINE__);return false;}
+     }
++    if(big) plan.total=group_cap;
++    const auto all=plan.spans;
+     s.forget_tier_use();
+     s.open_prompt_path(plan.total);
+-    if(plan.total>=session_detail::kLendTierTokens)s.lend_tiers(s.prefill_lend_bytes(plan.total)+(1ull<<30));
++    if(plan.total>=session_detail::kLendTierTokens)s.lend_tiers(s.prefill_lend_bytes(plan.total)+(plan.total>8192?(16ull<<30):(1ull<<30)));
+     size_t opened=1;
+     std::vector<float*> features(slots.size(),nullptr);
+     auto finish=[&](bool ok){
+-        active61=nullptr;
++        active61=nullptr;scratch_mode62=0;scratch_owner62=nullptr;
+         if(!ok){
+             auto e=cudaGetLastError();
+             if(e!=cudaSuccess)err+=" "+std::string(cudaGetErrorString(e));
+@@ -50,17 +58,20 @@
+     };
+     for(size_t j=0;j<slots.size();j++){
+         auto* q=slots[j];int n=plan.spans[j].count;
+-        if(!q->ensure_positions(n+32,err))return finish(false);
++        if(!q->ensure_positions(ids[j].size()+32,err))return finish(false);
+         if(q->drafter_){
+             const size_t count=(size_t)std::min(n,kDsparkWindow)*q->drafter_->feature_floats();
+             if(cudaMalloc((void**)&features[j],count*sizeof(float))!=cudaSuccess){cudaGetLastError();err="feature memory";return finish(false);}
+         }
+     }
++    if(big){scratch_mode62=1;scratch_owner62=nullptr;}
+     if(!s.make_prefill_fit(plan.total,err))return finish(false);
++    if(big){if(!scratch_owner62){err="owner";return finish(false);}scratch_mode62=2;}
+     for(size_t j=1;j<slots.size();j++){
+         if(!slots[j]->op_[0]->open_batch(plan.spans[j].count,err))return finish(false);
+         opened++;
+     }
++    scratch_mode62=0;scratch_owner62=nullptr;
+     size_t free_b=0,all_b=0;
+     auto pending_error=cudaGetLastError();
+     if(pending_error!=cudaSuccess){
+@@ -68,13 +79,18 @@
+         if(pending_error!=cudaErrorMemoryAllocation)fprintf(stderr,"GROUP61 cuda %s\n",err.c_str());
+         return finish(false);
+     }
+-    if(cudaMemGetInfo(&free_b,&all_b)!=cudaSuccess||free_b<(size_t(768)<<20)){err="margin";return finish(false);}
++    // A long routed FFN allocates its ring lazily, after make_prefill_fit. Other slots' attention is additional.
++    const size_t reserve=(plan.total>8192?prefillp::ahead_bytes(s.m_.prompt_dims())+(2ull<<30):(768ull<<20));
++    if(cudaMemGetInfo(&free_b,&all_b)!=cudaSuccess||free_b<reserve){
++        err="margin free="+std::to_string(free_b>>20)+" want="+std::to_string(reserve>>20);return finish(false);
++    }
+     fprintf(stderr,"GROUP61 workspace free_mib=%zu before_run\n",free_b>>20);
+     s.prefill_->layer_tap=[&](int il,const float* x,int,void* stream){
++        if(!plan.last)return;
+         for(size_t j=0;j<slots.size();j++){
+             auto* q=slots[j];if(!q->drafter_)continue;
+             if(il==q->feat_first_on_[0])q->drafter_->after_staging(stream);
+-            const auto part=plan.spans[j];
++            const auto part=plan.spans.at(j);
+             int slot=q->drafter_->feature_slot(il);if(slot<0)continue;
+             q->tap_rows_=std::min(part.count,kDsparkWindow);
+             size_t n=q->g_.n_embd;
+@@ -83,18 +99,86 @@
+         }
+     };
+     std::vector<int32_t> scratch;
+-    active61=&plan;
+-    const bool ok=s.prefill_->run(packed.data(),plan.total,0,-1,scratch,err);
+-    active61=nullptr;
+-    if(!ok||scratch.size()!=packed.size())return finish(false);
++    // Keep distinct histories and compressed keys. Use full depth for the last window.
++    const int stride=big?((limit-3072)/4096)*4096:0;
++    const int far=big?int(prefillp::far_below(stride,40,20,kWindow)/128)*128:0;
++    const size_t count=slots.size();
++    std::vector<int> pos(count,0);
++    int round=0;
++    auto run_group=[&](const std::vector<int>& readers,int rows,bool early,bool last){
++        packed.clear();
++        plan.spans.clear();
++        plan.last=last;
++        plan.far=early;
++        for(int j:readers){
++            auto seg=all[j];
++            seg.begin=(int)packed.size();
++            seg.at=pos[j];
++            seg.count=last?int(ids[j].size())-pos[j]:rows;
++            if(seg.count<1 || seg.count>width || seg.at+seg.count>(int)ids[j].size())return false;
++            plan.spans.push_back(seg);
++            packed.insert(packed.end(),ids[j].begin()+seg.at,ids[j].begin()+seg.at+seg.count);
++        }
++        plan.offset=plan.spans.front().at;
++        plan.total=(int)packed.size();
++        if(plan.total>group_cap)return false;
++        scratch.assign(ids[readers[0]].begin(),ids[readers[0]].begin()+plan.offset);
++        auto then=std::chrono::steady_clock::now();
++        active61=&plan;
++        const bool ok=s.prefill_->run(packed.data(),plan.total,plan.offset,-1,scratch,err);
++        active61=nullptr;
++        if(!ok||scratch.size()!=size_t(plan.offset+plan.total))return false;
++        if(cudaStreamSynchronize(s.stream_on(0))!=cudaSuccess)return false;
++        for(const auto& seg:plan.spans)pos[seg.owner]+=seg.count;
++        int ms=(int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-then).count();
++        fprintf(stderr,"PAIR77 step=%d mask=%d rows=%d far=%d last=%d ms=%d\n",++round,
++                (1<<readers[0])|(readers.size()>1?1<<readers[1]:0)|(readers.size()>2?1<<readers[2]:0),plan.total,(int)early,(int)last,ms);
++        if(tick77&&!last){
++            if(!(*tick77)(ms)){err="decode window";return false;}
++            s.settle_tier();
++        }
++        return true;
++    };
++    std::vector<int> everyone;
++    for(int j=0;j<(int)count;j++)everyone.push_back(j);
++    if(big){
++        if(far<width || stride-far<kDsparkWindow)return finish(false);
++        for(auto& row:ids)if(int(row.size())-stride<kDsparkWindow || int(row.size())-stride>width)return finish(false);
++        const int blocks=far/width;
++        // Alternate the oldest reader's companion. Balance the remaining work before finishing it.
++        for(int t=0;t<blocks;t++){
++            if(count==2){
++                if(!run_group({0,1},width,true,false))return finish(false);
++            }else if(t+1==blocks && blocks%2==1){
++                if(!run_group({0},width,true,false))return finish(false);
++            }else if(!run_group({0,1+t%2},width,true,false))return finish(false);
++        }
++        while(count==3 && pos[1]<blocks*width)
++            if(!run_group({1,2},width,true,false))return finish(false);
++        for(auto x:pos)if(x!=blocks*width)return finish(false);
++        int tail=far-blocks*width;
++        while(tail>0){
++            int n=std::min(tail,group_cap/int(count)/128*128);
++            if(!run_group(everyone,n,true,false))return finish(false);
++            tail-=n;
++        }
++        if(!run_group(everyone,stride-far,false,false))return finish(false);
++        for(size_t j=0;j<count;j++){
++            auto* q=slots[j];
++            q->hist_.assign(ids[j].begin(),ids[j].begin()+stride);
++            q->kv_valid_=stride;q->whole_from_=prefillp::whole_from(stride,kWindow);
++        }
++        if(!(*save63)(stride)){err="checkpoint";return finish(false);}
++    }
++    if(!run_group(everyone,0,false,true))return finish(false);
+     for(size_t j=0;j<slots.size();j++){
+-        auto* q=slots[j];int n=plan.spans[j].count;
++        auto* q=slots[j];int n=ids[j].size();
+         if(q->drafter_){
+             if(q->tap_rows_<=0||!q->drafter_->inject_device(q->dwin_,n-q->tap_rows_,q->tap_rows_,features[j],q->stream_on(0),err))
+                 return finish(false);
+             if(cudaStreamSynchronize(q->stream_on(0))!=cudaSuccess)return finish(false);
+         }
+-        q->hist_=ids[j];q->kv_valid_=n;q->whole_from_=0;q->in_prompt_=false;
++        q->hist_=ids[j];q->kv_valid_=n;q->whole_from_=big?prefillp::whole_from(n,kWindow):0;q->in_prompt_=false;
+     }
+     return finish(true);
+ }
+--- a/serve/engine/process_batch.py
++++ b/serve/engine/process_batch.py
+@@ -65,6 +65,14 @@
+                         self._group61[(held["gen"],handle)]=(session,cancel)
+                         self.slot_cv.notify_all()
+                         self.slot_cv.wait_for(lambda: len(self._group61)>=4 or any(self.slot_busy) or cancel.is_set(),timeout=0.035)
++            # PromptText.settle already applied the response budget above.
++            if (os.getenv("BASALT_COHORT61") == "1" and os.getenv("BASALT_LONG_PAIRS", "1") == "1"
++                    and self.batch == 4 and not embeddings and not pin_session and not priority
++                    and 65536 <= n <= 131072 and isinstance(ids, PromptText) and n < self.max_context):
++                with self.slot_cv:
++                    if not hasattr(self, "_waiting77"):
++                        self._waiting77 = {}
++                    self._waiting77[(birth61, handle)] = (session, cancel, n)
+             stream = self._generate_batched(ids, held, n, max_new, sampling, cancel, embeddings, session, stop_soon,
+                                             pin_session=pin_session, stamps=stamps)
+             if "hint" not in held:
+@@ -85,6 +93,7 @@
+                 if priority:
+                     self._hot_active -= 1
+                     self.slot_cv.notify_all()
++                getattr(self,"_waiting77",{}).pop((birth61,handle),None)
+                 getattr(self,"_group61",{}).pop((birth61,handle),None)
+                 getattr(self,"_time61",{}).pop((birth61,handle),None)
+             if held["gen"] == self.gen and self.alive():
+--- a/serve/engine/process_slots.py
++++ b/serve/engine/process_slots.py
+@@ -315,6 +315,26 @@
+                     seen.add(owner)
+                     if len(others)==3:break
+                 if others: extra=" pack61="+" ".join(others)
++            waiting=getattr(self,"_waiting77",{})
++            leader=waiting.pop(key,None)
++            # A joint read occupies the control path until the group returns.
++            # Only fill a saturated four-slot group. Keep admission responsive
++            # when a free slot could serve a late cache hit.
++            if (leader and not leader[1].is_set() and sum(self.slot_busy) == 1
++                    and not getattr(self, "_hot_active", 0) and not extra):
++                others = []
++                seen = {leader[0]}
++                for (g, h), (owner, flag, length) in waiting.items():
++                    if g != born or flag.is_set() or (owner is not None and owner in seen):
++                        continue
++                    if abs(leader[2] - length) > 1024:
++                        continue
++                    seen.add(owner)
++                    others.append(str(h))
++                    if len(others) == 2:
++                        break
++                if len(others) == 2:
++                    extra = " pack61=" + " ".join(others)
+         self._send(f"PMATCH {handle}{extra}")
+         line = self._drain_control("PMATCH", born=born)
+         if line is None:
+@@ -327,7 +347,7 @@
+             with self.slot_cv:
+                 if not hasattr(self,"_time61"): self._time61={}
+                 for x in joined:
+-                    if (born,int(x)) in self._group61:
++                    if (born,int(x)) in getattr(self,"_group61",{}) or (born,int(x)) in getattr(self,"_waiting77",{}) or int(x)==handle:
+                         self._time61[(born,int(x))]=float(elapsed)
+         meet = [0] * self.batch
+         turns = set()
+--- a/src/models/deepseek41/attn_batch.cpp
++++ b/src/models/deepseek41/attn_batch.cpp
+@@ -1,3 +1,4 @@
++#include "basalt/group61.hpp"
+ // src/models/deepseek41/attn_batch.cpp - attention of a chunk of prompt tokens for one layer.
+ //
+ // The dense projections (wkv, wq_a, wq_b, wo_a, wo_b) run over sub-chunks of kSub tokens as MMQ GEMMs. Between them
+@@ -82,10 +83,20 @@
+         namespace mmq = basalt::prefill::mmq;
+         const size_t C = (size_t) cap_, S = kSub;
+         const Sizes z = sizes(c_.format);
+-        bool ok = alloc(&xq_, z.xq) && alloc(&kvraw_, z.kvraw) && alloc(&qr_, z.qr) && alloc(&q_, z.q) &&
++        bool ok=true;
++        // Only per-call scratch aliases across slots. The common CUDA stream serializes its use.
++        // Each instance still owns its durable KV, compressor, per-layer index results and position arrays.
++        if(scratch_mode62==2){
++            auto* owner=static_cast<Impl*>(scratch_owner62);
++            if(!owner || &owner->m_!=&m_ || c_.format!=owner->c_.format){err="scratch owner";return false;}
++            xq_=owner->xq_;kvraw_=owner->kvraw_;qr_=owner->qr_;q_=owner->q_;attn_=owner->attn_;
++            oa_=owner->oa_;ident_=owner->ident_;stage_=owner->stage_;mws_=owner->mws_;cws_=owner->cws_;iws_=owner->iws_;
++        }else{
++            ok=alloc(&xq_, z.xq) && alloc(&kvraw_, z.kvraw) && alloc(&qr_, z.qr) && alloc(&q_, z.q) &&
+                   alloc(&attn_, z.attn) && alloc(&oa_, z.oa) && alloc(&ident_, z.ident) && alloc(&stage_, z.stage) &&
+-                  alloc(&mws_, z.mws) && alloc(&cws_, z.cws) && alloc(&iws_, z.iws) &&
+-                  alloc(&d_pos_buf_, 5 * C * 4) && alloc(&ids_, C * kTopK * 4) && alloc(&idn_, C * 4) &&
++                  alloc(&mws_, z.mws) && alloc(&cws_, z.cws) && alloc(&iws_, z.iws);
++        }
++        ok=ok && alloc(&d_pos_buf_, 5 * C * 4) && alloc(&ids_, C * kTopK * 4) && alloc(&idn_, C * 4) &&
+                   alloc(&cand_, C * kMaxCandBlocks * 4) && alloc(&cand_n_, C * 4) &&
+                   cudaHostAlloc((void**) &h_pos_, 5 * C * 4, cudaHostAllocPortable) == cudaSuccess &&
+                   cudaEventCreateWithFlags(&pos_copied_, cudaEventDisableTiming) == cudaSuccess;
+@@ -105,6 +116,7 @@
+             mmq::iota(ident_, (int64_t) S, nullptr);
+             cudaDeviceSynchronize();
+         }
++        if(ok && scratch_mode62==1)scratch_owner62=this;
+         if (!ok) err = "out of device memory for the batched attention";
+         return ok;
+     }
+--- a/src/models/deepseek41/prefill.cpp
++++ b/src/models/deepseek41/prefill.cpp
+@@ -1,4 +1,3 @@
+-#include <cmath>
+ #include "basalt/group61.hpp"
+ // src/models/deepseek41/prefill.cpp - the DeepSeek-V4.1 layer loop over a chunk of prompt tokens.
+ //
+@@ -213,13 +212,17 @@
+ 
+     bool run(const int32_t* tokens, int n, int64_t pos0, int64_t rows_after, std::vector<int32_t>& hist,
+              std::string& err, const int32_t* next_tokens = nullptr, int next_n = 0) override {
+-        if(active61 && (pos0!=0 || n!=active61->total || n>cap_ || nc_!=1)){
++        if(active61 && (pos0!=active61->offset || n!=active61->total || n>cap_ || nc_!=1)){
+             err="cohort capacity";return false;
+         }
+         // the layers past the first ratio-1 layer read earlier positions through its compressed rows only, and each looks
+         // back one window more than the one before: rows further from the prompt's last token than that need nothing else
+         const int yl = skip_layer();
+         cut_ = yl > 0 && rows_after >= 0 ? prefillp::far_below(pos0 + n + rows_after, g_.n_layers, yl, kWindow) : 0;
++        if(active61){
++            if(active61->far && yl!=20){err="unexpected compressor layer";return false;}
++            cut_=active61->far?pos0+n:0;
++        }
+         left_rows_ = cut_ > pos0;
+         return run_rows(tokens, nullptr, n, pos0, hist, err, next_tokens, next_n);
+     }
+@@ -341,7 +344,7 @@
+         if (pos0 == 0) {
+             cancel_ahead();
+             hist.clear();
+-            for (int c = 0; c < nc_; ++c) op_[c]->reset();
++            if (!active61) for (int c = 0; c < nc_; ++c) op_[c]->reset();
+         }
+         if ((int64_t) hist.size() != pos0) {
+             err = "positions must be consecutive from 0 (the session keeps one sequence)";
+@@ -440,8 +443,11 @@
+         for (size_t k = 0; k < en.layers.size(); ++k) {
+             std::vector<int32_t> ids((size_t) T * n_cols);
+             if(active61){
+-                for(auto& seg:active61->spans)
+-                    engram_hash(en.hash,(int)k,tokens+seg.begin,seg.count,0,nullptr,ids.data()+(size_t)seg.begin*n_cols);
++                for(auto& seg:active61->spans){
++                    int32_t prior[8]={};
++                    for(int i=0;i<np;i++)if(seg.at+i>=np)prior[i]=seg.origin[seg.at+i-np];
++                    engram_hash(en.hash,(int)k,tokens+seg.begin,seg.count,seg.at,seg.at?prior:nullptr,ids.data()+(size_t)seg.begin*n_cols);
++                }
+             } else engram_hash(en.hash, (int) k, tokens, T, pos0, pos0 == 0 ? nullptr : prev, ids.data());
+             std::vector<uint32_t> rows(ids.begin(), ids.end());
+             r.tickets[k] = m_.engram_reader().issue(rows.data(), rows.size(), raw(r, k));
+@@ -773,12 +779,13 @@
+                 rms_norm(cd.cur, wf(il, "attn_norm.weight"), T, (int) n, g_.rms_eps, cd.normed, st);
+             }
+             cudaEventRecord(ev_[(size_t) il * 3], st);
+-            if (il == yl && cut > 0 && !op_[card]->compress_batch(il, pos0, cut, cd.normed, st, err)) return fail(err);
++            if (!active61 && il == yl && cut > 0 && !op_[card]->compress_batch(il, pos0, cut, cd.normed, st, err)) return fail(err);
+             if(active61){
+-                if(cut||r1||pos0||Tf!=active61->total)return fail("cohort position");
++                if(pos0!=active61->offset || (Tf!=0 && Tf!=T))return fail("cohort position");
+                 for(auto& seg:active61->spans){
+                     const size_t offset=(size_t)seg.begin*n;
+-                    if(!seg.ops->attention_batch(il,0,seg.count,tokens+seg.begin,cd.normed+offset,cd.attn+offset,(int)n,st,err))return fail(err);
++                    if(il==yl && cut && !seg.ops->compress_batch(il,seg.at,seg.count,cd.normed+offset,st,err))return fail(err);
++                    if(Tf>0 && !seg.ops->attention_batch(il,seg.at,seg.count,tokens+seg.begin,cd.normed+offset,cd.attn+offset,(int)n,st,err))return fail(err);
+                 }
+             } else if (Tf > 0 && !op_[card]->attention_batch(il, pos0 + r1, Tf, tokens + r1, cd.normed + (size_t) r1 * n, cd.attn + (size_t) r1 * n, (int) n, st, err))
+                 return fail(err);
+--- a/src/models/deepseek41/session_prompt.cpp
++++ b/src/models/deepseek41/session_prompt.cpp
+@@ -295,6 +295,7 @@
+         std::string e;
+         LayerOps* ops_a[2] = {op_[0].get(), op_[1].get()};
+         void* sts[2] = {stream_on(0), stream_on(head_)};
++        if(scratch_mode62==1)cap=std::min(cap,tokens);
+         prefill_ = split_ ? make_prefill(m_, ops_a, sts, cap, e) : make_prefill(m_, *op_[0], stream_on(0), cap, e);
+         const uint64_t after = prefillp::chunk_bytes(d, cap, plan_t) - prefillp::workspace_bytes(d, cap) + margin;
+         bool fits = prefill_ != nullptr;

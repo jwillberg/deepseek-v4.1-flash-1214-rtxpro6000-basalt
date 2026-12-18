@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-tree = Path(Path(".build/r9-window-source").read_text().strip())
+tree = Path(Path(".build/r10-pairs-source").read_text().strip())
 mod = runpy.run_path(str(tree / "serve/engine/hot_prefill.py"))
 plan, remember = mod["plan"], mod["remember"]
 engine = SimpleNamespace(gen=1, slot_cv=threading.Condition())

@@ -1,5 +1,7 @@
 # Reference runs and reproduction status
 
+[v1.0.4 shared long-prompt results](long-pairs.md) cover rotating pairs, workspace, late cache hits and the time until actual PHP output.
+
 [v1.0.3 long prompt results](window.md) compare one and four cold PHP requests against v1.0.2, including time to first reasoning token, completion time and PHP behavior.
 
 See [v1.0.2 scheduling results](hot-prefill.md) for mixed cold and cached requests and the cost of pausing a 100K prefill. The original measurements below predate that change.
