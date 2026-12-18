@@ -18,9 +18,9 @@ conf=json.loads(__import__("subprocess").check_output(["docker","compose","confi
 service=conf["services"]["heabsy"]
 assert service["ports"][0]["host_ip"]=="127.0.0.1"
 assert len(service["deploy"]["resources"]["reservations"]["devices"][0]["device_ids"])==1
-assert service["image"].endswith("-r8-source")
+assert service["image"].endswith("-r9-window-source")
 assert str(service["environment"]["BASALT_COHORT61"]) in ("0","1")
-tree = Path(Path(".build/r8-source").read_text().strip())
+tree = Path(Path(".build/r9-window-source").read_text().strip())
 for name in ["process_slots.py", "process_batch.py", "hot_prefill.py"]:
     f = tree / "serve" / "engine" / name
     compile(f.read_text(), str(f), "exec")
@@ -31,3 +31,11 @@ assert "--route-tail-skip" not in service["command"]
 print("Manifest and deployment checks passed")
 PY
 python3 scripts/test_hot_prefill.py
+if command -v c++ >/dev/null 2>&1; then
+    exe=$(mktemp .build/test-window.XXXXXXXX)
+    trap 'rm -f "$exe"' EXIT
+    c++ -std=c++17 -I"$(cat .build/r9-window-source)/src" scripts/test_window.cpp -o "$exe"
+    "$exe"
+else
+    echo "Skipped the scheduler test. It needs a C++17 compiler."
+fi

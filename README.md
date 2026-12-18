@@ -6,6 +6,8 @@ Run the Heabsy 1214 NVFP4 checkpoint with a DSpark drafter, a patched Basalt 0.8
 
 In one reference run a cold 100,181-token prompt reached **5,058 prefill tokens/s**. A follow-up reached its first token in **0.35 s**. [Measurements and limitations](docs/results.md) explain which settings and binaries were tested.
 
+**v1.0.3** · [16K windows while another slot generates](docs/window.md). In a four-way 100K PHP run the last stream began at 156.25 s versus 204.92 s in v1.0.2. A single cold prompt still took 19.4 s to read. See the [benchmark](bench/window_php.py) and [quality limitations](docs/window.md#correctness-and-limitations).
+
 **v1.0.2** · [Cached follow-ups during a long prefill](docs/hot-prefill.md). A running prompt can give way at a chunk boundary, keep its slot and continue from the last completed token. The change is in scheduling. Existing Heabsy weights and the DSpark drafter are unchanged.
 
 **v1.0.1** · [Joint short prefill, measurements and rollback](docs/checkpoint.md). Four concurrent short prompts finished in 6.38 s versus 17.36 s with ordinary admission in one controlled run.
@@ -69,7 +71,8 @@ The second command sends a synthetic prefix and a follow-up. It measures streami
 
 - [Build](build.sh) and [Dockerfile](Dockerfile) for an independent Linux amd64 image. Only the prepared Basalt source directory enters the build context.
 - [Joint prefill patch](patches/cohort.patch) for short prompts.
-- [Priority and pause patch](patches/hot-prefill.patch) for the four-slot r8 profile.
+- [Concurrent 16K window patch](patches/window.patch) including compact CPU input transfers.
+- [Priority and pause patch](patches/hot-prefill.patch) for the four-slot profile.
 - [Engine patch](patches/sm120.patch) for DSpark, prompt processing and conversation checkpoints.
 - [Compose service](compose.yaml), [model preparation](docs/models.md), [reference hashes](reference.json), [44-shard manifest](shards.json) and [smoke test](bench/check.py).
 - [Reproduction status](docs/results.md). Rebuilding the complete model requires additional downloads and substantial disk I/O.
