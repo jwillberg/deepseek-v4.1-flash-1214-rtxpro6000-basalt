@@ -1,5 +1,7 @@
 # Reference runs and reproduction status
 
+See [v1.0.2 scheduling results](hot-prefill.md) for mixed cold and cached requests and the cost of pausing a 100K prefill. The original measurements below predate that change.
+
 ## What ran on hardware
 
 The reference host ran Basalt 0.8.0 with Linux x86-64, a single NVIDIA RTX PRO 6000 Blackwell Server Edition (97,887 MiB reported), driver 595.104.02, 64 virtual CPUs and about 503 GiB of RAM visible. Other GPUs were excluded from the container. Host workloads and sampling vary. Figures below are observations from December 2026 on this host.

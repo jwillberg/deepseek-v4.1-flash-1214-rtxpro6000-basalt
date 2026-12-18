@@ -1,9 +1,10 @@
 name: deepseek-basalt
 services:
   heabsy:
-    image: deepseek-basalt:0.8.0-sm120-r7-source
+    image: deepseek-basalt:0.8.0-sm120-r8-source
     pull_policy: never
     environment:
+      BASALT_HOT_PREFILL: "${BASALT_HOT_PREFILL:-1}"
       BASALT_COHORT61: "${BASALT_COHORT61:-1}"
     restart: unless-stopped
     stop_grace_period: 120s

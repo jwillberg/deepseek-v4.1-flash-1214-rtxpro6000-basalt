@@ -53,6 +53,7 @@ COPY --from=builder /opt/basalt/LICENSE \
                   /opt/basalt/
 
 ENV BASALT_COHORT61=1
+ENV BASALT_HOT_PREFILL=1
 ENV HOME=/data \
     PYTHONUNBUFFERED=1 \
     PATH=/opt/basalt/bin:$PATH

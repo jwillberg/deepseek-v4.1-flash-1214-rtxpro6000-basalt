@@ -1,0 +1,167 @@
+--- /dev/null
++++ b/serve/engine/hot_prefill.py
+@@ -0,0 +1,44 @@
++"""Small scheduling hints. Only the engine may validate and restore cached KV."""
++from hashlib import blake2b
++from os import urandom
++from time import monotonic
++
++_KEY = urandom(16)
++_LIMIT = 32
++_TTL = 900
++
++
++def plan(engine, generation, text, n, session):
++    # Snapshot under the slot lock. Hash outside it, using one incremental pass.
++    now = monotonic()
++    session = blake2b(str(session).encode(), key=_KEY, digest_size=16).digest()
++    with engine.slot_cv:
++        entries = [(end, digest, tokens) for (gen, scope, end, digest), (tokens, t) in
++                   getattr(engine, "_prefill_hints", {}).items()
++                   if gen == generation and scope == session and now - t < _TTL
++                   and end <= len(text) and abs(tokens - n) <= 8192]
++    # Ignore a small rendering suffix (assistant marker / thinking opener).
++    end = max(1, len(text) - 256)
++    prefixes = {}
++    h = blake2b(key=_KEY, digest_size=16)
++    pos = 0
++    for limit in sorted({p for p, _, _ in entries} | {end}):
++        h.update(text[pos:limit].encode("utf-8"))
++        prefixes[limit] = h.digest()
++        pos = limit
++    covered = max((tokens for p, digest, tokens in entries if prefixes[p] == digest), default=0)
++    cost = min(n, max(1, n - covered + 256)) if covered else n
++    return (generation, session, end, prefixes[end]), cost, bool(entries)
++
++
++def remember(engine, key, n):
++    with engine.slot_cv:
++        if key[0] != engine.gen:
++            return
++        if not hasattr(engine, "_prefill_hints"):
++            engine._prefill_hints = {}
++        hints = engine._prefill_hints
++        hints.pop(key, None)
++        hints[key] = (n, monotonic())
++        while len(hints) > _LIMIT:
++            hints.pop(next(iter(hints)))
+--- a/serve/engine/process_batch.py
++++ b/serve/engine/process_batch.py
+@@ -2,6 +2,7 @@
+ from __future__ import annotations
+ 
+ import queue
++from serve.engine import hot_prefill
+ import os
+ import time
+ 
+@@ -30,10 +31,32 @@
+         handle, n = self._hold_prompt(ids, embeddings)
+         held = {"handle": handle, "gen": self.gen}      # the prompt on this engine process (a restart loses it)
+         birth61=held["gen"]
++        priority = False
+         try:
+             if isinstance(ids, PromptText):     # counted: an over-long prompt is refused here, before the stream starts
+                 max_new = ids.settle(n, int(max_new), self.max_context)
+                 yield None
++            if (os.getenv("BASALT_HOT_PREFILL") == "1" and self.batch > 1 and not embeddings
++                    and not pin_session and isinstance(ids, PromptText) and n >= 8192
++                    and self.info.get("slot_cache") and n < self.max_context):
++                key, cost, recent = hot_prefill.plan(self, birth61, ids.body, n, session)
++                held["hint"] = key
++                held["cost"] = cost
++                priority = cost * 2 <= n
++                with self.slot_cv:
++                    if priority:
++                        print(f"[server] scheduling cached candidate n={n} estimated={cost}", flush=True)
++                        self._hot_active = getattr(self, "_hot_active", 0) + 1
++                        self.slot_cv.notify_all()
++                    elif n > 32768 and not any(self.slot_busy) and not self.waiting:
++                        # Give near-simultaneous returns a short head start only with recent history.
++                        if recent or getattr(self, "_prefill_hints", None):
++                            self.slot_cv.wait_for(lambda: getattr(self, "_hot_active", 0)
++                                                  or cancel.is_set() or self.gen != birth61, timeout=0.22)
++                            self.slot_cv.wait_for(lambda: not getattr(self, "_hot_active", 0)
++                                                  or cancel.is_set() or self.gen != birth61, timeout=1.5)
++                if cancel.is_set():
++                    return
+             if (os.getenv("BASALT_COHORT61")=="1" and self.batch==4 and not embeddings and not pin_session
+                     and 320 <= n <= 8192):
+                 with self.slot_cv:
+@@ -42,10 +65,26 @@
+                         self._group61[(held["gen"],handle)]=(session,cancel)
+                         self.slot_cv.notify_all()
+                         self.slot_cv.wait_for(lambda: len(self._group61)>=4 or any(self.slot_busy) or cancel.is_set(),timeout=0.035)
+-            yield from self._generate_batched(ids, held, n, max_new, sampling, cancel, embeddings, session, stop_soon,
+-                                              pin_session=pin_session, stamps=stamps)
++            stream = self._generate_batched(ids, held, n, max_new, sampling, cancel, embeddings, session, stop_soon,
++                                            pin_session=pin_session, stamps=stamps)
++            if "hint" not in held:
++                yield from stream
++            else:
++                try:
++                    for token in stream:
++                        if token is not None and not cancel.is_set():
++                            hot_prefill.remember(self, held["hint"], n)
++                            yield token
++                            yield from stream
++                            break
++                        yield token
++                finally:
++                    stream.close()
+         finally:
+             with self.slot_cv:
++                if priority:
++                    self._hot_active -= 1
++                    self.slot_cv.notify_all()
+                 getattr(self,"_group61",{}).pop((birth61,handle),None)
+                 getattr(self,"_time61",{}).pop((birth61,handle),None)
+             if held["gen"] == self.gen and self.alive():
+@@ -126,7 +165,9 @@
+                     self.last["effective_cap"] = cap_limit
+                 if eff_prompt is not None:
+                     self.last["effective_prompt"] = eff_prompt
+-        ok = yield from self._take_control(cancel, size())
++        # Only the first admission uses the estimate. Matching, KV room, continuation
++        # and slot ownership always use the full length and the native PMATCH result.
++        ok = yield from self._take_control(cancel, held.get("cost", size()))
+         if not ok:
+             return
+         holding, born = True, self.gen                  # born: engine generation holding the control lines
+@@ -158,6 +199,10 @@
+                     # a continuous engine runs every request in a slot (a lone one's window is the solo window)
+                     alone = not any(self.slot_busy) and self.waiting == 0 and (any_slot or not self.info.get("slot0_solo")) \
+                         and not self.info.get("continuous")
++                    # DeepSeek parks at the BGEN admission grid. A long first read
++                    # must use that path even when nobody else is waiting yet.
++                    if any_slot and "hint" in held and n > 32768 and not out and held["cost"] * 2 > n:
++                        alone = False
+                     if alone and left > 1 and any_slot:
+                         solo_slot = self.pick_slot(meets(), size(), session, pin_session, turns)
+                         if solo_slot is None:
+@@ -300,6 +345,7 @@
+                                 self._yielded = None
+                                 continue
+                         if self._yielded is not None:           # gave way: waiting requests go first
++                            remaining = max(0, size() - self._yielded[1])
+                             self._hold(slot, self._yielded[1])
+                             note(slot)
+                             self._yielded = None
+@@ -308,6 +354,17 @@
+                             holding = False
+                             with self.slot_cv:
+                                 ctl_epoch = self.ctl_epoch
++                                # The decoder can finish a short cached reply without
++                                # forcing the rest of the cold prompt into tiny chunks.
++                                # No control lock held here. Bound the head start.
++                                if "hint" in held and getattr(self, "_hot_active", 0):
++                                    own = int(held["cost"] * 2 <= n)
++                                    others = max(0, self._hot_active - own)
++                                    budget = min(2.6, 1.1 + 0.5 * others, remaining / 10000)
++                                    self.slot_cv.wait_for(lambda: self._hot_active <= own or cancel.is_set()
++                                                          or self.gen != born, timeout=budget)
++                            if cancel.is_set():
++                                return
+                             ok = yield from self._take_control(cancel, size(), after_epoch=ctl_epoch)
+                             if not ok:
+                                 return
