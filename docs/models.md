@@ -1,6 +1,32 @@
 # Prepare the model
 
-The deployed file is a custom single-file Basalt v2 pack, loaded by 0.8.0. No direct download of that final pack is assumed.
+## Download the prebuilt pack
+
+[Ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca) · [Heabsy Model License](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/blob/0aa5d163a4b900d73e562f2399a97f61aad649ca/LICENSE.md) · [Credits and changes](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/blob/0aa5d163a4b900d73e562f2399a97f61aad649ca/CHANGES.md)
+
+Review the license before use. Section 3 restricts commercial hosted inference. The published file contains the updated license and all ten original payload sections, including DSpark and the tokenizer. This is a text-only Basalt v2 file. No HF source conversion is required.
+
+Run from the root of this checkout on Linux. Use a fresh directory or an interrupted download created by the same version. Budget at least 450 GiB free plus space for Docker and caches.
+
+```bash
+./serve.sh init
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python scripts/fetch_pack.py
+```
+
+The downloader pins [Hub revision `0aa5d163a4b900d73e562f2399a97f61aad649ca`](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca), checks the manifest, verifies the 25 transport parts as it appends them, and checks the final SHA-256. It retains license files in `models/notices-0aa5d163a4b900d73e562f2399a97f61aad649ca`. Complete parts in a partial output are verified and reused on restart. The downloader refuses to overwrite an existing final file. It requires hard link support in the destination directory. Use `--dir /absolute/path` for other storage and edit `MODEL_FILE` in `.env` accordingly.
+
+| File | SHA-256 |
+|---|---|
+| manifest.json | `16f7ba838bc0fc398e6ba1717bfb491205660df72b40dbdf3c938e73e9074cbd` |
+| Heabsy-1214-NVFP4-DSpark.basalt (427,427,372,165 bytes) | `3b56c69602cfb33bd7daf2caa2acff4a0fe96b27ee06b23357747db306d99390` |
+
+The earlier locally converted pack has different metadata. Its ten payload hashes match. For a separate full read after preparing sources with `./scripts/sources.sh`, run `.venv/bin/python scripts/pack.py verify`. Build the image, select a free GPU in `.env` and follow the [startup steps](../README.md#quick-start). [Memory layout, quality checks and rollback](compact.md) describe the optional compact representation in RAM and VRAM. It does not change the stored file.
+
+## Optional conversion inputs
+
+For those who want to reproduce the conversion instead, the pinned sources are listed below. Keep all upstream licenses and notices with any copy you distribute. The earlier converter can embed a generic MIT notice, which does not replace the Heabsy terms.
 
 | Input | Purpose |
 |---|---|

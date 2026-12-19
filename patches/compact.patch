@@ -1,0 +1,592 @@
+--- /dev/null
++++ b/include/tight85.hpp
+@@ -0,0 +1,39 @@
++#pragma once
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++
++namespace tight85 {
++// Only for the verified single-card Heabsy 1214 NVFP4 dimensions. File ABI never changes.
++constexpr uint64_t blocks = 3ull * 5120 * 2304 / 64;
++constexpr uint64_t raw = blocks * 36 + 16, compact = blocks * 33 + 16;
++static_assert(raw == 19906576 && compact == 18247696);
++inline bool enabled() {
++    static const char * flag = std::getenv("BASALT_TIGHT85");
++    return flag && std::strcmp(flag, "1") == 0;
++}
++template<class L> inline void layout(L& f) {
++    f.gu_row = f.up_row = 80 * 33;
++    f.up_off = f.gu_row * 2304;
++    f.down_off = f.up_off * 2;
++    f.d_row = 36 * 33;
++    f.bytes = compact;
++}
++// The four raw scales must be [a,a,b,b], both unsigned with mantissa zero.
++// All 32 bytes of codes are opaque. Preserve +/-0, row order and tensor scales.
++inline bool pack(const uint8_t* src, uint8_t* dst) {
++    for (int row = 0; row < 2 * 2304 + 5120; ++row) {
++        const int nb = row < 4608 ? 80 : 36;
++        for (int j = 0; j < nb; ++j) {
++            const auto* z = src + j * 36;
++            if (z[0] != z[1] || z[2] != z[3] || ((z[0] | z[2]) & 0x87)) return false;
++            std::memcpy(dst + j * 32, z + 4, 32);
++            dst[nb * 32 + j] = uint8_t((z[0] >> 3) | (z[2] << 1));
++        }
++        dst += nb * 33;
++        src += nb * 36;
++    }
++    std::memcpy(dst, src, 16);
++    return true;
++}
++}
+--- a/src/models/deepseek41/model.cpp
++++ b/src/models/deepseek41/model.cpp
+@@ -1,3 +1,4 @@
++#include "tight85.hpp"
+ // src/models/deepseek41/model.cpp - loads a DeepSeek-V4.1 pack onto the GPU.
+ #include "basalt/models/vram_reserve.hpp"
+ #include "basalt/program/flag_rules.hpp"
+@@ -220,6 +221,9 @@
+         tl.d_type = e.d_type;
+         tl.offset = e.offset;
+         tl.blob_bytes = e.blob_bytes;
++        if (tight85::enabled() && cards()==1 && gpus_.cards.size()==1 && n==40 && g.n_expert==384 &&
++            g.n_used==6 && g.n_embd==5120 && g.n_ff_exp==2304 && e.gu_type==40 && e.d_type==40 &&
++            e.blob_bytes==tight85::raw && !e.has_per_expert()) tl.blob_bytes = tight85::compact;
+         tl.clamp = g.clamp_exp[(size_t) l];
+         if (e.has_per_expert()) {
+             tl.expert_gu_type = e.expert_gu_type;
+--- a/src/core/expert_tier.cpp
++++ b/src/core/expert_tier.cpp
+@@ -1,3 +1,4 @@
++#include "tight85.hpp"
+ // src/core/expert_tier.cpp - the routed-expert tiers.
+ #include "basalt/core/device_copy.hpp"
+ #include "basalt/log.hpp"
+@@ -90,6 +91,14 @@
+     device_ = dev;
+     n_layers_ = s_.n_layers;
+     n_expert_ = s_.n_expert;
++    const bool packed85 = tight85::enabled() && s_.name == std::string("deepseek41");
++    if (packed85) {
++        for (const auto& layer : s_.layers)
++            if (layer.blob_bytes != tight85::compact || layer.gu_type != 40 || layer.d_type != 40) {
++                err="tight85: unsupported expert layout or multi-GPU"; return false;
++            }
++        if (!basalt::kernels::cpu::cpu_avx512_ok()) { err="tight85: AVX512 required"; return false; }
++    }
+     uint64_t one_each = 0, one_each_ram = 0, max_blob = 0;   // bytes of one slot in every layer, of one RAM place in every layer
+     bool any_per_expert = false;
+     uint64_t compact_ram_total = 0;
+@@ -456,6 +465,10 @@
+         free_events_.push_back((int) i);
+     }
+ 
++    if (packed85) {
++        if (homes_.file || any_per_expert || !peers_.empty()) { err="tight85: full RAM tier and single GPU required"; return false; }
++        basalt::log::info("tight85","NVFP4 cache both tiers, bytes=18247696 layers=%d homes=%d ram=%d",n_layers_,homes_.main,homes_.ram);
++    }
+     // the CPU side: the file view, the per-layer formats, the pool
+     if (homes_.file > 0) {
+         std::optional<platform::MappedFile> mf = platform::MappedFile::open_ro(s_.path, &err);
+@@ -478,6 +491,7 @@
+         f.gate_softcap = el.gate_softcap;
+         f.up_softcap = el.up_softcap;
+         f.gelu = el.gelu;
++        if (packed85) tight85::layout(f);
+         fmt_.push_back(f);
+     }
+     // v8: a layer whose experts have types of their own gets one format per expert; a uniform model keeps this empty.
+--- a/src/core/expert_tier_ram.cpp
++++ b/src/core/expert_tier_ram.cpp
+@@ -1,3 +1,4 @@
++#include "tight85.hpp"
+ // src/core/expert_tier_ram.cpp - the routed-expert tiers' RAM copies and route tables, the slot classes of a layer and
+ // the seeding of the base slots.
+ #include "basalt/core/expert_tier.hpp"
+@@ -163,6 +164,11 @@
+             it.file = experts_file;
+             it.off = blob_off_at(l, e);
+             it.bytes = blob_bytes_at(l, e);
++            if (tight85::enabled() && s_.name == std::string("deepseek41") && it.bytes == tight85::compact) {
++                it.off = s_.range.offset + s_.layers[(size_t) l].offset + uint64_t(e)*tight85::raw;
++                it.bytes = tight85::raw;
++                it.conv = core::Conv::Tight85;
++            }
+             if (ram_idx_[idx] >= 0) {
+                 it.host = ram_ptr(l, e);
+                 plan.add(it);
+--- a/include/basalt/core/loader.hpp
++++ b/include/basalt/core/loader.hpp
+@@ -33,7 +33,8 @@
+     WidenF16,    ///< fp16 -> f32, exact
+     Bf16ToF32,   ///< bf16 -> f32, exact
+     Bf16ToQ8_0,  ///< bf16 -> ggml's block_q8_0 (34 bytes per 32 elements), rounded as quantize_bf16_q8_0
+-    Bf16ToQ4_0,  ///< bf16 -> ggml's block_q4_0 (18 bytes per 32 elements), rounded as quantize_bf16_q4_0
++    Tight85 = 85,
++    Bf16ToQ4_0 = 6,  ///< bf16 -> ggml's block_q4_0 (18 bytes per 32 elements), rounded as quantize_bf16_q4_0
+ };
+ 
+ /// The bytes a converted range of `in` file bytes takes at its destination.
+--- a/src/core/loader.cpp
++++ b/src/core/loader.cpp
+@@ -1,3 +1,4 @@
++#include "tight85.hpp"
+ // src/core/loader.cpp - see loader.hpp.
+ #include "basalt/core/loader.hpp"
+ 
+@@ -35,6 +36,7 @@
+ 
+ void convert(Conv conv, const uint8_t* src, uint64_t n, uint8_t* out) {
+     switch (conv) {
++        case Conv::Tight85: std::abort(); // checked in the load worker
+         case Conv::Copy: std::memcpy(out, src, (size_t) n); break;
+         case Conv::Bf16High:   // the high half of the f32 image is the bf16 encoding
+             for (uint64_t i = 0; i < n / 4; ++i) std::memcpy(out + i * 2, src + i * 4 + 2, 2);
+@@ -90,6 +92,7 @@
+         case Conv::Bf16ToF32: return 2;
+         case Conv::Bf16ToQ8_0:
+         case Conv::Bf16ToQ4_0: return 64;
++        case Conv::Tight85: return tight85::raw;
+         default: return 1;
+     }
+ }
+@@ -104,6 +107,7 @@
+         case Conv::Bf16ToF32: return in * 2;
+         case Conv::Bf16ToQ8_0: return in / 64 * 34;
+         case Conv::Bf16ToQ4_0: return in / 64 * 18;
++        case Conv::Tight85: return in / tight85::raw * tight85::compact;
+         default: return in;
+     }
+ }
+@@ -551,7 +555,7 @@
+     size_t early_ram = 0;        // the tasks of those RAM reads, the first of host_reads
+     for (size_t i = 0; i < items.size(); ++i) {
+         // a converted range is read in smaller pieces: its staging holds the raw bytes and what they become
+-        const uint64_t step = items[i].conv == Conv::Copy ? kChunk : kChunk / 4;
++        const uint64_t step = items[i].conv == Conv::Tight85 ? tight85::raw : items[i].conv == Conv::Copy ? kChunk : kChunk / 4;
+         const bool from_file = items[i].from == nullptr;
+         if (from_file && items[i].dev != nullptr) device_bytes += items[i].bytes;
+         std::vector<Task>& tasks = !from_file ? rounds[1] : items[i].dev != nullptr ? rounds[0] : host_reads;
+@@ -730,7 +734,11 @@
+                                                                  (size_t) t.len, ds->stream);
+                 if (e != cudaSuccess) { fail(std::string("copy from device ") + std::to_string(it.from_device) + ": " + cudaGetErrorString(e)); break; }
+             } else if (it.host != nullptr && it.from != nullptr) {   // host memory to host memory
+-                convert(it.conv, it.from + t.off, t.len, it.host + out_off);
++                if (it.conv == Conv::Tight85) {
++                        if (t.len != tight85::raw || !tight85::pack(it.from + t.off, it.host + out_off)) {
++                            fail("tight85: unsupported scales or incomplete expert at " + std::to_string(pos)); break;
++                        }
++                    } else convert(it.conv, it.from + t.off, t.len, it.host + out_off);
+             } else if (it.host != nullptr) {
+                 uint8_t* dst = it.host + out_off;
+                 const FileHandle& f = *handles[(size_t) it.file];
+@@ -740,7 +748,11 @@
+                     const int s = take_slot();
+                     const uint8_t* src = read_staged(f, w.slot[s].raw, pos, t.len, m.buffered_bytes);
+                     if (src == nullptr) { fail("short read at file offset " + std::to_string(pos)); break; }
+-                    convert(it.conv, src, t.len, dst);
++                    if (it.conv == Conv::Tight85) {
++                        if (t.len != tight85::raw || !tight85::pack(src, dst)) {
++                            fail("tight85: unsupported scales or incomplete expert at " + std::to_string(pos)); break;
++                        }
++                    } else convert(it.conv, src, t.len, dst);
+                 }
+             } else {
+                 DevState* ds = dev_state(it.device);
+@@ -752,7 +764,11 @@
+                     if (src == nullptr) { fail("short read at file offset " + std::to_string(pos)); break; }
+                 }
+                 if (it.conv != Conv::Copy) {
+-                    convert(it.conv, src, t.len, w.slot[s].out);
++                    if (it.conv == Conv::Tight85) {
++                        if (t.len != tight85::raw || !tight85::pack(src, w.slot[s].out)) {
++                            fail("tight85: unsupported scales or incomplete expert at " + std::to_string(pos)); break;
++                        }
++                    } else convert(it.conv, src, t.len, w.slot[s].out);
+                     src = w.slot[s].out;
+                 }
+                 const cudaError_t e = cudaSetDevice(it.device) != cudaSuccess
+--- a/src/kernels/cpu/nvfp4_avx512.cpp
++++ b/src/kernels/cpu/nvfp4_avx512.cpp
+@@ -82,7 +82,7 @@
+ // R rows (each its own block pointer) against NT tokens: res[k][t].
+ template <int R, int NT>
+ inline void rows_dot(const block_nvfp4* const* w, int nb, const block_q8_0* const* y, const float* dv,
+-                     float (*res)[kMaxT]) {
++                     float (*res)[kMaxT], bool compact) {
+     __m512 acc[R][NT];
+     for (int k = 0; k < R; ++k)
+         for (int t = 0; t < NT; ++t) acc[k][t] = _mm512_setzero_ps();
+@@ -92,7 +92,17 @@
+         // is not kept apart from the other rows' by every compiler
+         __m512i sw[R], aw[R];
+         __m512 ws[R];
+-        for (int k = 0; k < R; ++k) decode(w[k] + ib, sw[k], aw[k], ws[k]);
++        for (int k = 0; k < R; ++k) {
++            if (compact) {
++                const auto* row = (const uint8_t*) w[k];
++                unsigned code = row[nb*32 + ib];
++                uint32_t exp = (code & 15)*0x0808u + (code >> 4)*0x08080000u;
++                block_nvfp4 block;
++                __builtin_memcpy(block.d, &exp, 4);
++                __builtin_memcpy(block.qs, row+ib*32, 32);
++                decode(&block, sw[k], aw[k], ws[k]);
++            } else decode(w[k] + ib, sw[k], aw[k], ws[k]);
++        }
+         for (int t = 0; t < NT; ++t) {
+             const __m512i a = _mm512_inserti64x4(_mm512_castsi256_si512(_mm256_loadu_si256((const __m256i*) y[t][2 * ib].qs)),
+                                                  _mm256_loadu_si256((const __m256i*) y[t][2 * ib + 1].qs), 1);
+@@ -120,7 +130,7 @@
+     for (int r = r0; r < r1; ++r) {
+         const block_nvfp4* w[2] = {(const block_nvfp4*) (blob + (size_t) r * gu_row),
+                                    (const block_nvfp4*) (blob + up_off + (size_t) r * gu_row)};
+-        rows_dot<2, NT>(w, nb, y, dv, res);
++        rows_dot<2, NT>(w, nb, y, dv, res, gu_row == size_t(nb)*33);
+         for (int t = 0; t < NT; ++t) {
+             ff[t][r] = swiglu(glu, res[0][t] * sg, res[1][t] * su);
+         }
+@@ -140,7 +150,7 @@
+     for (; r + 2 <= r1; r += 2) {
+         const block_nvfp4* w[2] = {(const block_nvfp4*) (w0 + (size_t) r * row_bytes),
+                                    (const block_nvfp4*) (w0 + (size_t) (r + 1) * row_bytes)};
+-        rows_dot<2, NT>(w, nb, y, dv, res);
++        rows_dot<2, NT>(w, nb, y, dv, res, row_bytes == size_t(nb)*33);
+         for (int t = 0; t < NT; ++t) {
+             out[t][r] = res[0][t] * sd;
+             out[t][r + 1] = res[1][t] * sd;
+@@ -148,7 +158,7 @@
+     }
+     if (r < r1) {
+         const block_nvfp4* w[1] = {(const block_nvfp4*) (w0 + (size_t) r * row_bytes)};
+-        rows_dot<1, NT>(w, nb, y, dv, res);
++        rows_dot<1, NT>(w, nb, y, dv, res, row_bytes == size_t(nb)*33);
+         for (int t = 0; t < NT; ++t) out[t][r] = res[0][t] * sd;
+     }
+ }
+--- a/src/models/deepseek41/ops_kernels_routed.cpp
++++ b/src/models/deepseek41/ops_kernels_routed.cpp
+@@ -1,3 +1,4 @@
++#include "tight85.hpp"
+ // src/models/deepseek41/ops_kernels_routed.cpp - KernelOps routed and shared experts: window lookup, id waits and the shared-expert graphs.
+ #include "models/deepseek41/ops_kernels_internal.hpp"
+ 
+@@ -17,9 +18,11 @@
+     const int n = g_.n_embd;
+     const bool per_expert = el.has_per_expert();
+     const void* act_buf = layer_is_exl3(el) ? ex_xf32_ : ex_xq_;
+-    const kernels::NativeExpertLayout L =
++    kernels::NativeExpertLayout L =
+         per_expert ? kernels::NativeExpertLayout{} : kernels::native_expert_layout(el.gu_type, el.d_type, n, g_.n_ff_exp);
+-    if (!per_expert && L.bytes != el.blob_bytes) {
++    const bool compact85 = !per_expert && tier_->fmt(tl).bytes == tight85::compact && tight85::enabled();
++    if (compact85) tight85::layout(L);
++    if (!per_expert && L.bytes != (compact85 ? tight85::compact : el.blob_bytes)) {
+         err = "deepseek41: layer " + std::to_string(il) + " expert blob size does not match the layout";
+         return false;
+     }
+@@ -328,10 +331,12 @@
+     }
+     const bool per_expert = el.has_per_expert();
+     const void* act_buf = layer_is_exl3(el) ? ex_xf32_ : ex_xq_;
+-    const kernels::NativeExpertLayout L =
++    kernels::NativeExpertLayout L =
+         per_expert ? kernels::NativeExpertLayout{}
+                    : kernels::native_expert_layout(el.gu_type, el.d_type, g_.n_embd, g_.n_ff_exp);
+-    if (!per_expert && L.bytes != el.blob_bytes) {
++    const bool compact85 = !per_expert && tier_->fmt(tl).bytes == tight85::compact && tight85::enabled();
++    if (compact85) tight85::layout(L);
++    if (!per_expert && L.bytes != (compact85 ? tight85::compact : el.blob_bytes)) {
+         err = "deepseek41: layer " + std::to_string(il) + " expert blob size does not match the layout";
+         return false;
+     }
+--- a/src/kernels/cuda/iq_kernels_formats.cuh
++++ b/src/kernels/cuda/iq_kernels_formats.cuh
+@@ -81,12 +81,12 @@
+ // decode-once kernels apply it as the per-entry ones do, one multiply of each finished dot, so the bits match.
+ template<int T>
+ __device__ __forceinline__ float expert_out_scale(unsigned long long blob, const NativeExpertLayout& L, int m) {
+-    if constexpr (T == 40) return nvfp4_tail((const void*) blob, L)[m];
++    if constexpr (T == 40 || T == 84 || T == 85) return nvfp4_tail((const void*) blob, L)[m];
+     else return 1.0f;
+ }
+ template<int T, int NC>
+ __device__ __forceinline__ void tail_scale(float (&s)[NC], float sc) {
+-    if constexpr (T == 40) {
++    if constexpr (T == 40 || T == 84 || T == 85) {
+ #pragma unroll
+         for (int c = 0; c < NC; ++c) s[c] *= sc;
+     }
+@@ -787,7 +787,26 @@
+     }
+ };
+ 
+-template<> inline constexpr bool kSplit<46> = true;
++
++    // 84,85 are private template identifiers, never file format codes.
++    template<> struct Fmt<84>:Fmt<40> {};
++    template<> struct Fmt<85>:Fmt<40> {};
++    template<int nb> struct Tight:Split<40> {
++      template<bool STAGE_GRID=false>
++      __device__ static W load(const void* ptr,int block,int s,const uint32_t* =nullptr) {
++         const auto* w=(const unsigned char*)ptr;
++         W z;
++         #pragma unroll
++         for(int i=0;i<2;++i) z.v[i]=get_int_from_table_16(get_int_b4(w+32*block,2*s+i),kvalues_fp4);
++         z.d4=nvfp4_scale_dev(((w[32*nb+block]>>(4*(s>>1)))&15)<<3);
++         return z;
++      }
++    };
++    template<> struct Split<84>:Tight<80> {};
++    template<> struct Split<85>:Tight<36> {};
++    template<> inline constexpr bool kSplit<84> = true;
++    template<> inline constexpr bool kSplit<85> = true;
++    template<> inline constexpr bool kSplit<46> = true;
+ template<> struct Split<46> {   // MXFP8: decode 8 E4M3 codes to fp32 once; apply matches vec_dot_mxfp8_q8_1 bit-for-bit
+     struct W { float2 w[4]; float d; };
+     template<bool STAGE_GRID = false>
+--- a/src/kernels/cuda/iq_kernels.cu
++++ b/src/kernels/cuda/iq_kernels.cu
+@@ -1,3 +1,4 @@
++#include "tight85.hpp"
+ // src/kernels/cuda/iq_kernels.cu - see include/basalt/kernels/iq_kernels.hpp.
+ //
+ // The dot products (vec_dot_*_q8_1), the dequantizers and the q8_1 quantizer are transcribed from llama.cpp
+@@ -440,12 +441,15 @@
+     block_q8_1* hq = (block_q8_1*) ((uint8_t*) scratch + 3 * fa);
+     const auto* X = (const block_q8_1*) x_q8_1;
+     const bool v1 = g_grouped_v1;
+-    const bool chain = g_gu2 >= 2 && !v1 && !g_old_kernels;   // SwiGLU and down as dependents
++    const bool packed85 = L.gu_type==40 && L.bytes==tight85::compact && L.gu_row==2640;
++    const bool chain = !packed85 && g_gu2 >= 2 && !v1 && !g_old_kernels;   // SwiGLU and down as dependents
+     int64_t gy = (v1 || grid_groups <= 0 || grid_groups > cap_groups) ? cap_groups : grid_groups;
+     if (chain && grid_groups <= 0 && g_dec_gy > 0 && gy > g_dec_gy) gy = g_dec_gy;
+     const dim3 ggu((unsigned) ((2 * L.n_ff + GU_ROWS - 1) / GU_ROWS), (unsigned) gy);
+     if (g_exp_phase != 2) {
+-    if (L.up_type != L.gu_type) {   // a mixed layer: the gu2 rows only
++    if (packed85) {
++        native_gu_multi_kernel<84,false,320><<<ggu,256,0,s>>>(grp_ptr,grp_start,n_groups,ent_tok,X,L,gate,up);
++    } else if (L.up_type != L.gu_type) {   // a mixed layer: the gu2 rows only
+         if (v1 || !g_gu2 || g_old_kernels || !gu2_usable(L)) {
+             basalt::log::error("basalt", "native_expert_grouped: gate %d / up %d rows need the default kernels",
+                                L.gu_type, L.up_type);
+@@ -516,7 +520,9 @@
+     if (g_exp_phase == 1) return;
+     const int d_rows = (!g_old_kernels && L.n_ff == 640) ? (kDown40Type(L.d_type) ? 32 : (L.d_type == 42 ? 16 : 8)) : 8;
+     const dim3 gd((unsigned) ((L.n_embd + d_rows - 1) / d_rows), (unsigned) gy);
+-    if (!v1 && !g_old_kernels && L.d_type == 40 && cap_groups <= kNvMaxGroups && L.n_ff == 1152 && L.n_embd % 32 == 0) {
++    if (packed85) {
++        native_down_multi_kernel<85,false,144><<<gd,256,0,s>>>(grp_ptr,grp_start,n_groups,ent_dst,hq,L,out);
++    } else if (!v1 && !g_old_kernels && L.d_type == 40 && cap_groups <= kNvMaxGroups && L.n_ff == 1152 && L.n_embd % 32 == 0) {
+         down_stream<40>(cap_entries, s, chain, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);   // every row count: its bits
+     } else if (!v1 && !g_old_kernels && L.d_type == 46 && cap_groups <= kNvMaxGroups && L.n_ff == 1152 && L.n_embd % 16 == 0) {
+         down_stream<46>(cap_entries, s, chain, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);   // every row count: its bits
+--- a/src/models/deepseek41/prefill_ffn.cpp
++++ b/src/models/deepseek41/prefill_ffn.cpp
+@@ -1,3 +1,4 @@
++#include "tight85.hpp"
+ // src/models/deepseek41/prefill_ffn.cpp - PrefillFfnImpl setup, the routed and shared experts' main path and the dense matvec.
+ #include "models/deepseek41/prefill_ffn_internal.hpp"
+ 
+@@ -232,7 +233,7 @@
+     core::OnDevice here(device_);
+     namespace mmq = basalt::prefill::mmq;
+     const int K = g_.n_used;
+-    const ExpertLayer& el = m_.pack().experts[(size_t) il];
++    ExpertLayer el = m_.pack().experts[(size_t) il];
+     cudaStream_t st = (cudaStream_t) stream;
+     if (!tier_ && !tier_tried_) {
+         tier_tried_ = true;
+@@ -244,7 +245,9 @@
+         ahead_primed_ = false;
+         return routed_stq(il, T, x, ids, w, out, st, err);
+     }
+-    const kernels::NativeExpertLayout L = kernels::native_expert_layout(el.gu_type, el.d_type, g_.n_embd, g_.n_ff_exp);
++    kernels::NativeExpertLayout L = kernels::native_expert_layout(el.gu_type, el.d_type, g_.n_embd, g_.n_ff_exp);
++    const bool packed85 = tight85::enabled() && tier_ && tier_->fmt(il - tier_lo_).bytes == tight85::compact;
++    if (packed85) { el.blob_bytes = tight85::compact; tight85::layout(L); }
+     if (L.bytes != el.blob_bytes) {
+         err = "deepseek41: layer " + std::to_string(il) + " expert blob size does not match the layout";
+         return false;
+@@ -282,6 +285,7 @@
+ 
+     const bool zero_copy = mmq::read_past_bytes(el.gu_type, g_.n_embd) == 0 &&
+                            mmq::read_past_bytes(el.d_type, g_.n_ff_exp) == 0;
++    if (packed85 && !zero_copy) { err="tight85: unsupported read past"; return false; }
+     if (!used.empty()) mmq::quantize(x, nullptr, xq_tok_, el.gu_type, g_.n_embd, g_.n_embd, T, st);
+ 
+     // the main card's rows first, in launch order; the second card's and the CPU's blocks after them
+@@ -325,6 +329,7 @@
+             }
+         }
+         if (!from_file.empty()) {
++            if (packed85) { err="unexpected prefill disk fallback"; return false; }
+             std::atomic<bool> read_ok{true};
+             std::atomic<size_t> next{0};
+             auto worker = [&] {
+@@ -375,7 +380,7 @@
+         p.type = el.gu_type;
+         p.w_rows = 2 * (int64_t) g_.n_ff_exp;
+         p.w_cols = g_.n_embd;
+-        p.expert_bytes = staged_stride(el);
++        p.expert_bytes = staged_stride(el); p.tight85 = packed85;
+         p.n = nb;
+         p.xq = xq1_;
+         p.bounds = bnd_d;
+@@ -393,7 +398,7 @@
+         d.type = el.d_type;
+         d.w_rows = g_.n_embd;
+         d.w_cols = g_.n_ff_exp;
+-        d.expert_bytes = staged_stride(el);
++        d.expert_bytes = staged_stride(el); d.tight85 = packed85;
+         d.n = nb;
+         d.xq = xq2_;
+         d.bounds = bnd_d;
+--- a/src/models/deepseek41/prefill_ffn_ahead.cpp
++++ b/src/models/deepseek41/prefill_ffn_ahead.cpp
+@@ -1,3 +1,4 @@
++#include "tight85.hpp"
+ // src/models/deepseek41/prefill_ffn_ahead.cpp - PrefillFfnImpl peer share, expert read-ahead and the prefetch loop.
+ #include "models/deepseek41/prefill_ffn_internal.hpp"
+ #include "basalt/ggml/ggml.h"
+@@ -349,6 +350,7 @@
+         for (int e = 0; e < g_.n_expert; ++e) {
+             const core::ExpertTier::Source src = tier_->locate(l, e);
+             if (src.dev || src.pinned || src.peer) continue;
++            if (tight85::enabled() && tier_->fmt(l).bytes == tight85::compact) return false;
+             pf_idx_[(size_t) l][(size_t) e] = (int32_t) pf_list_[(size_t) l].size();
+             pf_list_[(size_t) l].push_back(e);
+         }
+@@ -441,10 +443,13 @@
+     const int G = (g_.n_expert + kStageExperts - 1) / kStageExperts;
+     const int l = (int) (issued_ / G), g = (int) (issued_ % G);   // the card's layer, in its order
+     Stage& D = dstage_[issued_ % prefillp::kAheadSlots];
+-    const ExpertLayer& el = m_.pack().experts[(size_t) (tier_lo_ + l)];
+-    const kernels::NativeExpertLayout L = kernels::native_expert_layout(el.gu_type, el.d_type, g_.n_embd, g_.n_ff_exp);
++    ExpertLayer el = m_.pack().experts[(size_t) (tier_lo_ + l)];
++    kernels::NativeExpertLayout L = kernels::native_expert_layout(el.gu_type, el.d_type, g_.n_embd, g_.n_ff_exp);
++    const bool packed85 = tight85::enabled() && tier_ && tier_->fmt(l).bytes == tight85::compact;
++    if (packed85) { el.blob_bytes = tight85::compact; tight85::layout(L); }
+     const bool zero_copy = mmq::read_past_bytes(el.gu_type, g_.n_embd) == 0 &&
+                            mmq::read_past_bytes(el.d_type, g_.n_ff_exp) == 0;
++    if (packed85 && !zero_copy) { err="tight85: unsupported read past"; return false; }
+     int64_t last = -1;   // the group's last ring piece
+     if (pf_on_)
+         for (int q = 0; q < kStageExperts && g * kStageExperts + q < g_.n_expert; ++q)
+@@ -511,8 +516,10 @@
+     namespace mmq = basalt::prefill::mmq;
+     const int K = g_.n_used, NE = g_.n_expert;
+     const int G = (NE + kStageExperts - 1) / kStageExperts;
+-    const ExpertLayer& el = m_.pack().experts[(size_t) il];
+-    const kernels::NativeExpertLayout L = kernels::native_expert_layout(el.gu_type, el.d_type, g_.n_embd, g_.n_ff_exp);
++    ExpertLayer el = m_.pack().experts[(size_t) il];
++    kernels::NativeExpertLayout L = kernels::native_expert_layout(el.gu_type, el.d_type, g_.n_embd, g_.n_ff_exp);
++    const bool packed85 = tight85::enabled() && tier_ && tier_->fmt(il - tier_lo_).bytes == tight85::compact;
++    if (packed85) { el.blob_bytes = tight85::compact; tight85::layout(L); }
+     if (L.bytes != el.blob_bytes) {
+         err = "deepseek41: layer " + std::to_string(il) + " expert blob size does not match the layout";
+         return false;
+@@ -596,6 +603,7 @@
+ 
+     const bool zero_copy = mmq::read_past_bytes(el.gu_type, g_.n_embd) == 0 &&
+                            mmq::read_past_bytes(el.d_type, g_.n_ff_exp) == 0;
++    if (packed85 && !zero_copy) { err="tight85: unsupported read past"; return false; }
+     if (tok_n > 0) mmq::quantize(x, nullptr, xq_tok_, el.gu_type, g_.n_embd, g_.n_embd, T, st);
+ 
+     for (int g = 0; g < G; ++g) {
+@@ -620,7 +628,7 @@
+             p.type = el.gu_type;
+             p.w_rows = 2 * (int64_t) g_.n_ff_exp;
+             p.w_cols = g_.n_embd;
+-            p.expert_bytes = staged_stride(el);
++            p.expert_bytes = staged_stride(el); p.tight85 = packed85;
+             p.n = q1 - q0;
+             p.xq = xq1_;
+             p.bounds = bnd_d;
+@@ -638,7 +646,7 @@
+             d.type = el.d_type;
+             d.w_rows = g_.n_embd;
+             d.w_cols = g_.n_ff_exp;
+-            d.expert_bytes = staged_stride(el);
++            d.expert_bytes = staged_stride(el); d.tight85 = packed85;
+             d.n = q1 - q0;
+             d.xq = xq2_;
+             d.bounds = bnd_d;
+--- a/include/basalt/prefill/moe_mmq.hpp
++++ b/include/basalt/prefill/moe_mmq.hpp
+@@ -64,6 +64,7 @@
+     int64_t opt_rows = 0;
+     /// Optional device array of `n` weight matrix pointers (one per expert); when set, overrides `w` + `expert_bytes`.
+     const void* const* w_ptrs = nullptr;
++    bool tight85 = false;
+ };
+ 
+ /// Optional per-expert NVFP4 FP32 scale tails {s_gate, s_up, s_down, 0} for `swiglu_clamped_quantize`.
+--- a/src/prefill/moe_mmq.cu
++++ b/src/prefill/moe_mmq.cu
+@@ -324,7 +324,7 @@
+     // the grid always covers max_rows; opt_rows only picks the tile width
+     const int64_t opt = p.opt_rows > 0 && p.opt_rows < p.max_rows ? p.opt_rows : p.max_rows;
+     const mmq_args a = {(const char*) p.w, t, (const int*) p.xq, p.ids, p.bounds, p.dst,
+-                        p.w_cols, p.w_rows, p.total_rows, bpr, p.total_rows, p.ld_dst,
++                        p.w_cols, p.w_rows, p.total_rows, (t==GGML_TYPE_NVFP4 && p.tight85 ? -bpr : bpr), p.total_rows, p.ld_dst,
+                         p.n, p.n, (int64_t) (p.expert_bytes / ggml_type_size(t)), 0, 0,
+                         1, 1, 0, 0, 0,
+                         p.max_rows, opt, (const char* const*) p.w_ptrs};
+--- a/src/prefill/mmq/mmq.cuh
++++ b/src/prefill/mmq/mmq.cuh
+@@ -544,7 +544,7 @@
+         const int tile_y_max_j = col_diff - jt*J - 1;
+ 
+         const char * xp = x;
+-        int offset_x = it*I*stride_row_x;
++        int offset_x = it*I*(stride_row_x < 0 ? -stride_row_x : stride_row_x);
+         if constexpr (has_x_ptrs) {
+             xp = mmq_load_x_ptr(x, fastdiv(zt, channel_ratio));
+         } else {
+@@ -644,7 +644,7 @@
+         const int tile_y_max_j = col_diff - jt*J - 1;
+ 
+         const char * xp = x;
+-        int offset_x = it*I*stride_row_x;
++        int offset_x = it*I*(stride_row_x < 0 ? -stride_row_x : stride_row_x);
+         if constexpr (has_x_ptrs) {
+             xp = mmq_load_x_ptr(x, fastdiv(zt, channel_ratio));
+         } else {
+--- a/src/prefill/mmq/mmq_load_tiles.cuh
++++ b/src/prefill/mmq/mmq_load_tiles.cuh
+@@ -667,17 +667,28 @@
+             i = min(i, i_max);
+         }
+ 
+-        const block_nvfp4 * bxi = (const block_nvfp4 *) x + kbx0 + i*stride + kbx;
+-
+-        const int2 v0 = get_int_from_table_16(get_int_b4(bxi->qs, 2*sb + 0), kvalues_fp4);
+-        const int2 v1 = get_int_from_table_16(get_int_b4(bxi->qs, 2*sb + 1), kvalues_fp4);
++        const uint8_t* qs85;
++        unsigned d85;
++        if (stride < 0) { // NVFP4 33B, negative logical block stride tags the row layout.
++            const int nb = -stride;
++            const int col0 = nb==80 ? kbx0 % 80 : kbx0 % 36;
++            const auto* row = (const uint8_t*) x + (kbx0-col0 + i*nb)*33;
++            qs85 = row + (col0+kbx)*32;
++            d85 = ((row[32*nb+col0+kbx] >> (4*(sb>>1))) & 15u) << 3;
++        } else {
++            const block_nvfp4* bxi = (const block_nvfp4*) x + kbx0 + i*stride + kbx;
++            qs85 = bxi->qs;
++            d85 = bxi->d[sb];
++        }
++        const int2 v0 = get_int_from_table_16(get_int_b4(qs85, 2*sb + 0), kvalues_fp4);
++        const int2 v1 = get_int_from_table_16(get_int_b4(qs85, 2*sb + 1), kvalues_fp4);
+         const int k0 = 4*txi;
+ 
+         x_qs[i*sram_stride + k0 + 0] = v0.x;
+         x_qs[i*sram_stride + k0 + 1] = v1.x;
+         x_qs[i*sram_stride + k0 + 2] = v0.y;
+         x_qs[i*sram_stride + k0 + 3] = v1.y;
+-        x_df[i*sram_stride + txi]    = ggml_cuda_mmq_nvfp4_scale(bxi->d[sb]);
++        x_df[i*sram_stride + txi]    = ggml_cuda_mmq_nvfp4_scale(d85);
+     }
+ }
+ 

@@ -1,5 +1,7 @@
 # Operations
 
+The [v1.0.5 compact cache](compact.md) peaked at 309.8 GiB in one trial. Check the engine log for `NVFP4 cache both tiers`. If the placement fails, stop the service and check available RAM, AVX-512 support and the model digests before switching layouts.
+
 ## Host memory
 
 The recommended host has **512 GiB RAM** and one GPU with **96 GB VRAM**. The estimated **384 GiB minimum** assumes a dedicated inference host. We have not tested that capacity. The DeepSeek container used **334.7 GiB** in one observation, including 230.6 GiB for experts and 97.3 GiB for Engram. This measurement excludes the host OS and other services. Peak use can be higher.

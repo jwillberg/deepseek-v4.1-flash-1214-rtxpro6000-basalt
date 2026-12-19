@@ -1,11 +1,12 @@
 name: deepseek-basalt
 services:
   heabsy:
-    image: deepseek-basalt:0.8.0-sm120-r10-pairs-source
+    image: deepseek-basalt:0.8.0-sm120-r11-compact-source
     pull_policy: never
     environment:
       BASALT_HOT_PREFILL: "${BASALT_HOT_PREFILL:-1}"
       BASALT_COHORT61: "${BASALT_COHORT61:-1}"
+      BASALT_TIGHT85: "${BASALT_TIGHT85:-1}"
       BASALT_LONG_PAIRS: "${BASALT_LONG_PAIRS:-1}"
     restart: unless-stopped
     stop_grace_period: 120s

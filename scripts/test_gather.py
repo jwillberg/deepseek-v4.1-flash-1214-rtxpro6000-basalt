@@ -63,7 +63,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emit", type=Path, help="write standalone CUDA source without compiling")
     args = parser.parse_args()
-    tree = Path(Path(".build/r10-pairs-source").read_text().strip())
+    tree = Path(Path(".build/r11-compact-source").read_text().strip())
     code = fixture((tree / "src/models/deepseek41/prefill_ffn.cu").read_text())
     if args.emit:
         args.emit.write_text(code)

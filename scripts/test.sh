@@ -5,6 +5,7 @@ scripts/sources.sh
 docker compose config -q
 python3 -m compileall -q scripts bench
 python3 scripts/test_client.py
+python3 scripts/test_fetch.py
 python3 scripts/nvfp4_bridge.py --old .build/basalt-0.7.3 --new .build/basalt-0.8.0 --test
 python3 - <<'PY'
 import json
@@ -18,9 +19,9 @@ conf=json.loads(__import__("subprocess").check_output(["docker","compose","confi
 service=conf["services"]["heabsy"]
 assert service["ports"][0]["host_ip"]=="127.0.0.1"
 assert len(service["deploy"]["resources"]["reservations"]["devices"][0]["device_ids"])==1
-assert service["image"].endswith("-r10-pairs-source")
+assert service["image"].endswith("-r11-compact-source")
 assert str(service["environment"]["BASALT_COHORT61"]) in ("0","1")
-tree = Path(Path(".build/r10-pairs-source").read_text().strip())
+tree = Path(Path(".build/r11-compact-source").read_text().strip())
 for name in ["process_slots.py", "process_batch.py", "hot_prefill.py"]:
     f = tree / "serve" / "engine" / name
     compile(f.read_text(), str(f), "exec")
@@ -29,6 +30,8 @@ assert (tree/"include/basalt/group61.hpp").is_file()
 assert "/trial/" not in Path("patches/cohort.patch").read_text()
 assert str(service["environment"]["BASALT_LONG_PAIRS"]) in ("0", "1")
 assert service["command"][service["command"].index("--vram-reserve-mib") + 1] == "1536"
+assert str(service["environment"]["BASALT_TIGHT85"]) in ("0", "1")
+assert (tree/"include/tight85.hpp").is_file()
 assert "--route-tail-skip" not in service["command"]
 print("Manifest and deployment checks passed")
 PY
@@ -36,7 +39,9 @@ python3 scripts/test_hot_prefill.py
 if command -v c++ >/dev/null 2>&1; then
     exe=$(mktemp .build/test-window.XXXXXXXX)
     trap 'rm -f "$exe"' EXIT
-    c++ -std=c++17 -I"$(cat .build/r10-pairs-source)/src" scripts/test_window.cpp -o "$exe"
+    c++ -std=c++17 -I"$(cat .build/r11-compact-source)/src" scripts/test_window.cpp -o "$exe"
+    "$exe"
+    c++ -std=c++17 -O2 -I"$(cat .build/r11-compact-source)/include" scripts/test_compact.cpp -o "$exe"
     "$exe"
 else
     echo "Skipped the scheduler test. It needs a C++17 compiler."

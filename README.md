@@ -6,6 +6,8 @@ Run the Heabsy 1214 NVFP4 checkpoint with a DSpark drafter, a patched Basalt 0.8
 
 In one reference run a cold 100,181-token prompt reached **5,058 prefill tokens/s**. A follow-up reached its first token in **0.35 s**. [Measurements and limitations](docs/results.md) explain which settings and binaries were tested.
 
+**v1.0.5** · [Download the ready-to-run Basalt model](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca) with DSpark. Skip local conversion using [the verified downloader](docs/models.md#download-the-prebuilt-pack). The [compact expert cache](docs/compact.md) fits 102 decode experts per layer on the reference card, up from 93. All 15,360 experts passed a byte-for-byte round trip. Throughput was similar in our 100K PHP sample.
+
 **v1.0.4** · [Dynamic shared prefill for four long requests](docs/long-pairs.md). In one four-way 100K PHP run the last stream started at 81.32 s versus 156.25 s with v1.0.3. The first stream started 4.5 s later. See [measurements and quality limits](docs/long-pairs.md#correctness).
 
 **v1.0.3** · [16K windows while another slot generates](docs/window.md). In a four-way 100K PHP run the last stream began at 156.25 s versus 204.92 s in v1.0.2. A single cold prompt still took 19.4 s to read. See the [benchmark](bench/window_php.py) and [quality limitations](docs/window.md#correctness-and-limitations).
@@ -22,16 +24,16 @@ In one reference run a cold 100,181-token prompt reached **5,058 prefill tokens/
 | Host | Linux x86-64, 64 vCPUs on the reference host. Use a high-bandwidth CPU with AVX-512, populated memory channels and a fast PCIe link. The container has a 36 CPU quota and 28 pool workers. |
 | **Minimum RAM (estimated)** | **384 GiB** for a dedicated DeepSeek inference host. Untested at this capacity. See [memory checks](docs/operations.md#host-memory). |
 | **Recommended RAM** | **512 GiB**. Budget separately for other models and services. |
-| **Measured RAM usage** | **334.7 GiB** for the DeepSeek container at one point in time, with a 372 GiB container limit. Usage varies with workload. |
+| **Measured RAM usage** | **309.8 GiB** peak in the compact trial. The earlier reference used 334.7 GiB in one observation. The container limit remains 372 GiB. Usage varies with workload. |
 | **VRAM** | **96 GB** on a single RTX PRO 6000 Blackwell. |
-| Storage | The final model alone occupies 398.1 GiB. Allow at least 450 GiB free with an existing pack, plus Docker space. For conversion, budget **1.7 TiB free** on a local filesystem, plus Docker space. |
+| Storage | The final model alone occupies 398.1 GiB. Allow at least 450 GiB free for the prebuilt download, plus Docker and caches. For conversion, budget **1.7 TiB free** on a local filesystem, plus Docker space. |
 | Software | NVIDIA driver compatible with CUDA 13, NVIDIA Container Toolkit, Docker Engine with Compose v2 or newer, Bash, curl, tar, patch, Python 3.12 and venv. The original host used driver 595.104.02. |
 
 The RAM figures apply to inference with the prepared model. The minimum has not been validated on a 384 GiB host. The service can use one card in a multi-GPU machine by selecting its index or UUID.
 
 ## Quick start
 
-Run from the root of this checkout. Only the commands in [Model preparation](docs/models.md) download weights. Read the upstream terms and confirm access before allocating storage.
+Run from the root of this checkout. Read the [model license](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/blob/0aa5d163a4b900d73e562f2399a97f61aad649ca/LICENSE.md) before downloading. The [prebuilt pack](docs/models.md#download-the-prebuilt-pack) requires about 398.1 GiB plus staging and cache space. The image is built locally.
 
 ```bash
 nvidia-smi -L
@@ -44,7 +46,14 @@ docker run --rm --gpus all nvidia/cuda:13.4.3-runtime-ubuntu24.04 nvidia-smi -L
 ```
 
 1. Edit `.env` to select the host GPU. The default is GPU 0. The process sees its single assigned card as GPU 0 regardless of the host index.
-2. **Prepare the model.** If the final pack already exists, set `MODEL_FILE` to its absolute path. Otherwise [download and convert the pinned sources](docs/models.md). A raw Hugging Face checkpoint cannot be mounted directly.
+2. **Prepare the model.** For an existing verified pack, set `MODEL_FILE` to its absolute path. For a fresh install, download the pinned pack with the following commands. [Source conversion](docs/models.md#full-preparation-on-linux) is optional.
+
+   ```bash
+   python3.12 -m venv .venv
+   .venv/bin/python -m pip install -r requirements.txt
+   .venv/bin/python scripts/fetch_pack.py
+   ```
+
 3. Review the memory plan before starting the server. Confirm that the GPU has space, DSpark is present and the disk expert count is zero. Keep the service stopped if the plan shows spills.
 
 ```bash
@@ -73,6 +82,7 @@ The second command sends a synthetic prefix and a follow-up. It measures streami
 
 - [Build](build.sh) and [Dockerfile](Dockerfile) for an independent Linux amd64 image. Only the prepared Basalt source directory enters the build context.
 - [Joint prefill patch](patches/cohort.patch) for short prompts.
+- [Reversible NVFP4 expert layout](patches/compact.patch) with AVX-512, CUDA decode and MMQ prefill readers. Set `BASALT_TIGHT85=0` in `.env` to use the previous layout.
 - [Long-prompt pairing patch](patches/long-pairs.patch) with a 1,536 MiB reserve and a lower-memory fallback.
 - [Concurrent 16K window patch](patches/window.patch) including compact CPU input transfers.
 - [Priority and pause patch](patches/hot-prefill.patch) for the four-slot profile.
