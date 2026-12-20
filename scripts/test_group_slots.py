@@ -115,6 +115,26 @@ def run(e, h, session=None):
     return b
 
 
+# Count attempts separately from successful reads. Waiting for the control
+# channel alone must not disable grouping. A live slot or KV ticket can
+# claim a slot without that lock, so it blocks a new group in the fixed build.
+for size, ids in ((3072, (0, 1)), (100000, (1, 2, 3))):
+    for condition in ("idle", "control_waiters", "slot_ticket", "kv_wait", "reserved"):
+        e = engine(size, ids, long=size > 65536)
+        if condition == "control_waiters":
+            e.waiting = 3
+        elif condition == "slot_ticket":
+            e.admission.join()
+        elif condition == "kv_wait":
+            e.admission.room_refused(e.admission.arrive(), 0)
+        elif condition == "reserved":
+            e._prepared_slots[ids[0]] = (1, 99)
+        e._drain_control = lambda *a, **kw: "PMATCH 11 0:0 0:0 0:0 0:0"
+        e._meet(11, e.gen)
+        offered = " pack61=" in e.commands[-1]
+        assert offered == (not fixed or condition in ("idle", "control_waiters")), (size, condition)
+print("Short and long joint read eligibility passed for five queue states each")
+
 total = lost = 0
 for order in itertools.permutations((1, 2, 3)):
     e = engine()
