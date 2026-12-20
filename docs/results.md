@@ -1,5 +1,7 @@
 # Reference runs and reproduction status
 
+[**v1.0.7 results**](v1.0.7.md) cover automatic eviction, manual clear, a surviving conversation and cold 100K PHP requests with one and four clients.
+
 [**v1.0.6 results**](v1.0.6.md) compare stock and optimized Basalt v0.10.0 with the earlier deployment. The sections below preserve the measurements for previous releases.
 
 [v1.0.5 compact expert results](compact.md) cover one and four 100K PHP requests. The [published file](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca) differs from the original test pack only in metadata and the corresponding header fields.

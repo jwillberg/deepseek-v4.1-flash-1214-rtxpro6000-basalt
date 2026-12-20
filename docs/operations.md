@@ -45,18 +45,21 @@ The plan opens a CUDA context. Run it with the target card free before starting 
 
 ## Refresh the original v1.0.6 build
 
-The v1.0.6 tag was updated to include the [draft counter fix](v1.0.6.md#draft-counter-correction). The original commit is `04320e33fe9f93a34cba89de3df1bf374daf312b`. If you already have a local v1.0.6 tag, it may still point there. The commands below fetch the current remote tag into `FETCH_HEAD` without rewriting your local tag. Check that `patches/v0.10.0/06-draft-metrics.patch` exists before building. Use the same upgrade steps from either checkout.
-
-The corrected build uses a separate local image tag ending in `r12.1-source`. Keep your `r12-source` image. To return to the original v1.0.6 build, stop the service after draining traffic, switch to the original commit above and start it again. The model file and converter are unchanged.
+The original v1.0.6 commit was `04320e33fe9f93a34cba89de3df1bf374daf312b`. The updated tag includes the [draft counter fix](v1.0.6.md#draft-counter-correction) at `ae06bd7626a3e236ec6b02bc5341adfffa14735f`. A stale local tag may still select the original build. Both builds can upgrade directly to v1.0.7 with the same model.
 
 ## Upgrade from v1.0.5
+
+Follow the same procedure as for v1.0.6 below. Keep your v1.0.5 image and record its exact checkout for rollback.
+
+## Upgrade to v1.0.7
 
 Start in a clean checkout. Record the current image ID, keep the old image, and retain your existing `.env`, key, model and cache directory. These commands assume the standard Compose project in this checkout. Finish active requests before switching. A restart loses in-memory conversation state.
 
 ```bash
 git status --short
+git rev-parse HEAD
 docker compose images heabsy
-git fetch --no-tags origin refs/tags/v1.0.6
+git fetch --no-tags origin refs/tags/v1.0.7
 git switch --detach FETCH_HEAD
 ./build.sh
 ./serve.sh stop
@@ -67,15 +70,15 @@ git switch --detach FETCH_HEAD
 python3 bench/check.py --parallel 4
 ```
 
-The build uses `deepseek-basalt:0.10.0-sm120-r12.1-source`. Check that the selected GPU, context and placements match the plan before starting. Confirm normal responses and cache hits on the second turn. The runtime and model conversion use separate source trees. For a future upstream release, follow the [patch review procedure](../patches/v0.10.0/README.md).
+The build uses `deepseek-basalt:0.10.0-sm120-r13-source`. Check that the selected GPU, context and placements match the plan before starting. Confirm normal responses and cache hits on the second turn. The runtime and model conversion use separate source trees. For a future upstream release, follow the [patch review procedure](../patches/v0.10.0/README.md).
 
 ### Roll back
 
-The v1.0.5 checkout selects the previous local image. Keep the same deployment directory and use the same account.
+Drain traffic first. Use the same deployment directory, account and retained image. This example returns to the corrected v1.0.6 build (`r12.1-source`). If you upgraded from another build, use the exact commit you recorded before the upgrade.
 
 ```bash
 ./serve.sh stop
-git switch --detach v1.0.5
+git switch --detach ae06bd7626a3e236ec6b02bc5341adfffa14735f
 ./serve.sh start
 ./serve.sh status
 python3 bench/check.py --parallel 4

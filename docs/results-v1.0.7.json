@@ -1,0 +1,224 @@
+{
+  "version": "v1.0.7",
+  "runtime_commit": "efab8594d26d90c131cd891d2aa8c58427b73e44",
+  "cache": [
+    {
+      "test": "initial",
+      "prompt": 10265,
+      "cached": 0,
+      "exact": true,
+      "ttft_s": 2.426,
+      "hint_costs": []
+    },
+    {
+      "test": "repeat",
+      "prompt": 10265,
+      "cached": 10264,
+      "exact": true,
+      "ttft_s": 0.022,
+      "hint_costs": [
+        256
+      ]
+    },
+    {
+      "test": "edit",
+      "prompt": 10265,
+      "cached": 0,
+      "exact": true,
+      "ttft_s": 2.388,
+      "hint_costs": [
+        256
+      ]
+    },
+    {
+      "test": "cleared",
+      "prompt": 10265,
+      "cached": 0,
+      "exact": true,
+      "ttft_s": 2.325,
+      "hint_costs": []
+    },
+    {
+      "test": "survivor",
+      "prompt": 11825,
+      "cached": 0,
+      "exact": true,
+      "ttft_s": 2.512,
+      "hint_costs": []
+    },
+    {
+      "test": "evicted",
+      "prompt": 10265,
+      "cached": 0,
+      "exact": true,
+      "ttft_s": 2.315,
+      "hint_costs": []
+    },
+    {
+      "test": "retained",
+      "prompt": 11825,
+      "cached": 11824,
+      "exact": true,
+      "ttft_s": 0.022,
+      "hint_costs": []
+    },
+    {
+      "test": "renewed",
+      "prompt": 11825,
+      "cached": 11824,
+      "exact": true,
+      "ttft_s": 0.016,
+      "hint_costs": [
+        256
+      ]
+    }
+  ],
+  "evictions_before_recall": 6,
+  "evictions_total": 11,
+  "php": [
+    {
+      "name": "php1_1",
+      "prompt": 100085,
+      "cached": 0,
+      "prefill_ms": 16526.1,
+      "prefill_tps": 6056.2,
+      "ttft_s": 16.58,
+      "visible_s": 31.425,
+      "elapsed_s": 37.53,
+      "completion": 2425,
+      "thinking": 1550,
+      "generated_ms": 20970.3,
+      "generation_tps": 115.6,
+      "offered": 2080,
+      "accepted": 1567,
+      "finish": "stop"
+    },
+    {
+      "name": "php4_1",
+      "prompt": 100030,
+      "cached": 0,
+      "prefill_ms": 16408.6,
+      "prefill_tps": 6096.2,
+      "ttft_s": 16.483,
+      "visible_s": 108.175,
+      "elapsed_s": 121.568,
+      "completion": 3698,
+      "thinking": 2824,
+      "generated_ms": 105072.1,
+      "generation_tps": 35.2,
+      "offered": 2662,
+      "accepted": 2247,
+      "finish": "stop"
+    },
+    {
+      "name": "php4_2",
+      "prompt": 100060,
+      "cached": 0,
+      "prefill_ms": 59614.3,
+      "prefill_tps": 1678.5,
+      "ttft_s": 76.292,
+      "visible_s": 120.419,
+      "elapsed_s": 130.832,
+      "completion": 2697,
+      "thinking": 1896,
+      "generated_ms": 54650.7,
+      "generation_tps": 49.3,
+      "offered": 1697,
+      "accepted": 1536,
+      "finish": "stop"
+    },
+    {
+      "name": "php4_3",
+      "prompt": 100052,
+      "cached": 0,
+      "prefill_ms": 59581.1,
+      "prefill_tps": 1679.3,
+      "ttft_s": 76.277,
+      "visible_s": 127.951,
+      "elapsed_s": 136.438,
+      "completion": 3104,
+      "thinking": 2313,
+      "generated_ms": 60232.6,
+      "generation_tps": 51.5,
+      "offered": 1979,
+      "accepted": 1804,
+      "finish": "stop"
+    },
+    {
+      "name": "php4_4",
+      "prompt": 100085,
+      "cached": 0,
+      "prefill_ms": 59585.2,
+      "prefill_tps": 1679.7,
+      "ttft_s": 76.262,
+      "visible_s": 139.378,
+      "elapsed_s": 145.257,
+      "completion": 3895,
+      "thinking": 2960,
+      "generated_ms": 69028.6,
+      "generation_tps": 56.4,
+      "offered": 2643,
+      "accepted": 2276,
+      "finish": "stop"
+    }
+  ],
+  "four_active": {
+    "samples": 22,
+    "elapsed_s": 42.944937,
+    "first_counts": [
+      1206,
+      80,
+      87,
+      79
+    ],
+    "last_counts": [
+      3664,
+      1915,
+      1959,
+      1723
+    ],
+    "tokens": 7809,
+    "total_tps": 181.84
+  },
+  "quality": {
+    "core": {
+      "total": 45,
+      "passed": 45,
+      "failed_by_request": {
+        "php1_1": [],
+        "php4_1": [],
+        "php4_2": [],
+        "php4_3": [],
+        "php4_4": []
+      }
+    },
+    "programs": {
+      "syntax": 5,
+      "ids": 5,
+      "strict": 5,
+      "bare": 5
+    },
+    "extra": {
+      "total": 25,
+      "passed": 20,
+      "failed_by_request": {
+        "php1_1": [
+          "zero-byte-alone"
+        ],
+        "php4_1": [
+          "zero-byte-alone"
+        ],
+        "php4_2": [
+          "zero-byte-alone"
+        ],
+        "php4_3": [
+          "zero-byte-alone"
+        ],
+        "php4_4": [
+          "zero-byte-alone"
+        ]
+      }
+    }
+  },
+  "peak_container_GiB": 309.18
+}

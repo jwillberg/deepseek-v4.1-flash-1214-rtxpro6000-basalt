@@ -1,5 +1,7 @@
 # v1.0.2 · Cached follow-ups during long prompt reads
 
+[v1.0.7](v1.0.7.md) expires scheduling estimates after cache loss. The native engine continues to verify each prefix. The following sections describe the original v1.0.2 behavior.
+
 A 100K conversation with 51 new tokens used to wait behind a 100K cold prompt. The scheduler saw two jobs of roughly the same length. This release estimates the work still needed before asking the native engine to verify its cache. A long prompt can give way at an existing synchronized boundary and retain its completed work.
 
 ## What changes

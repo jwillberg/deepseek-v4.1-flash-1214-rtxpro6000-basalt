@@ -4,16 +4,20 @@ Run the Heabsy 1214 NVFP4 checkpoint with a DSpark drafter, a patched [Basalt v0
 
 **Reference deployment** · 96 GB VRAM · 512 GiB host RAM · 4 active slots · up to 1,048,576 tokens per slot · 32 parked conversations sharing 8 GiB of RAM.
 
+**[v1.0.7](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.7)** fixes stale queue priority after a conversation cache clear or automatic eviction. The scheduler drops old estimates. Conversations still in the cache can reuse their actual prefix. In the [GPU test](docs/v1.0.7.md), an evicted prompt reused zero tokens and a surviving prompt reused 11,824 of 11,825 tokens. Its first output arrived in 22 ms.
+
+A cold 100K PHP prompt took **16.53 s** to read and generated at **115.6 tokens/s**. Four concurrent clients started receiving reasoning after **16.5–76.3 s** and generated **181.8 tokens/s combined** during the measured overlap. All five programs passed the core tests (45/45). Each missed one additional case involving an input line containing only a NUL byte (20/25). This is one run with thinking enabled and no fixed seed. [Measurements and limits](docs/v1.0.7.md#cold-php-workload).
+
+**Already running v1.0.5 or v1.0.6?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-to-v107). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all seven patches before compiling.
+
+<details>
+<summary>Earlier releases</summary>
+
 **[v1.0.6](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.6)** brings lightweight prompt checkpoints and a faster DSpark proposal lookup to the single-GPU runtime. A cold 100K PHP prompt took **16.45 s** to read (6,084 tokens/s), down from 19.06 s on v1.0.5. Generation reached **110.2 tokens/s** alone and **176.1 tokens/s combined** while all four clients were generating.
 
 The five generated PHP programs passed 45/45 core checks and 17/25 additional checks. All eight failures involved NUL handling in the generated code. [Results and limitations](docs/v1.0.6.md) include stock v0.10.0, response lengths and cache reuse after edits.
 
 **v1.0.6 reporting fix.** The updated [source](patches/v0.10.0/06-draft-metrics.patch) counts drafts across internal continuations. Four-request acceptance was **88.07%** (previously reported as 90.93%). The measured throughput is unchanged. [Three repeat trials](docs/v1.0.6.md#repeat-trials) returned 15/15 answers and passed 135/135 core checks. [Refresh an existing v1.0.6 build](docs/operations.md#refresh-the-original-v106-build) to get the corrected counters.
-
-**Already running v1.0.5?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-from-v105). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all six patches before compiling.
-
-<details>
-<summary>Earlier releases</summary>
 
 **v1.0.5** · [Download the ready-to-run Basalt model](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca) with DSpark. Skip local conversion using [the verified downloader](docs/models.md#download-the-prebuilt-pack). The [compact expert cache](docs/compact.md) fits 102 decode experts per layer on the reference card, up from 93. All 15,360 experts passed a byte-for-byte round trip. Throughput was similar in our 100K PHP sample.
 
@@ -35,7 +39,7 @@ The five generated PHP programs passed 45/45 core checks and 17/25 additional ch
 | Host | Linux x86-64, 64 vCPUs on the reference host. Use a high-bandwidth CPU with AVX-512, populated memory channels and a fast PCIe link. The container has a 36 CPU quota and 28 pool workers. |
 | **Minimum RAM (estimated)** | **384 GiB** for a dedicated DeepSeek inference host. Untested at this capacity. See [memory checks](docs/operations.md#host-memory). |
 | **Recommended RAM** | **512 GiB**. Budget separately for other models and services. |
-| **Measured RAM usage** | **310.6 GiB** peak in the v1.0.6 trial. The earlier reference used 334.7 GiB in one observation. The container limit remains 372 GiB. Usage varies with workload. |
+| **Measured RAM usage** | **309.2 GiB** container peak in the v1.0.7 trial, 310.6 GiB in v1.0.6. The earlier reference used 334.7 GiB in one observation. The container limit remains 372 GiB. Usage varies with workload. |
 | **VRAM** | **96 GB** on a single RTX PRO 6000 Blackwell. |
 | Storage | The final model alone occupies 398.1 GiB. Allow at least 450 GiB free for the prebuilt download, plus Docker and caches. For conversion, budget **1.7 TiB free** on a local filesystem, plus Docker space. |
 | Software | NVIDIA driver compatible with CUDA 13, NVIDIA Container Toolkit, Docker Engine with Compose v2 or newer, Bash, curl, tar, patch, Python 3.12 and venv. The original host used driver 595.104.02. |
@@ -98,6 +102,7 @@ The second command sends a synthetic prefix and a follow-up. It measures streami
 - [Checkpoint and session handling](patches/v0.10.0/01-runtime.patch), [four-slot scheduling](patches/v0.10.0/02-scheduler.patch) and [DSpark sampling](patches/v0.10.0/03-dspark.patch).
 - [Reversible NVFP4 expert layout](patches/v0.10.0/04-compact.patch) with AVX-512, CUDA decode and MMQ prefill readers. Set `BASALT_TIGHT85=0` in `.env` to disable it.
 - [Long prompt processing](patches/v0.10.0/05-prefill.patch) with intermediate checkpoints, 16K pairing and a lower-memory fallback.
+- [Draft accounting](patches/v0.10.0/06-draft-metrics.patch) and [cache eviction handling](patches/v0.10.0/07-cache-hints.patch).
 - [Compose service](compose.yaml), [model preparation](docs/models.md), [reference hashes](reference.json), [44-shard manifest](shards.json) and [smoke test](bench/check.py).
 - [Reproduction status](docs/results.md). Rebuilding the complete model requires additional downloads and substantial disk I/O.
 

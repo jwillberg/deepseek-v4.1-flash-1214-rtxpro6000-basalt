@@ -61,6 +61,6 @@ Output is `models/Heabsy-1214-NVFP4-DSpark.basalt`. Conversion verifies section 
 
 ## Why does conversion use older Basalt versions?
 
-The [0.7.3 converter](https://github.com/jesdga95/basalt/tree/v0.7.3/tools/convert) supports the older NVFP4 route. The bridge reads the single-file base with 0.8.0, writes with 0.7.3 and verifies the result with 0.8.0. The [v1.0.6 inference engine](v1.0.6.md) builds separately from v0.10.0. Routed experts retain NVFP4 codes and scales. Engram is MXFP4. Selected dense projections are converted to Q8_0 or BF16. Do not assume identical logits or benchmark scores to Heabsy's original checkpoint.
+The [0.7.3 converter](https://github.com/jesdga95/basalt/tree/v0.7.3/tools/convert) supports the older NVFP4 route. The bridge reads the single-file base with 0.8.0, writes with 0.7.3 and verifies the result with 0.8.0. The [v1.0.7 inference engine](v1.0.7.md) builds separately from v0.10.0. Routed experts retain NVFP4 codes and scales. Engram is MXFP4. Selected dense projections are converted to Q8_0 or BF16. Do not assume identical logits or benchmark scores to Heabsy's original checkpoint.
 
 The original deployment used staged per-shard conversion with immediate input release. This simpler recipe keeps all input files and uses the same underlying converter. Its complete large-file run still needs independent verification. Once the final pack passes verification, only that file is mounted for inference. Preserve a recovery copy before managing any source files.
