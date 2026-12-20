@@ -8,7 +8,9 @@ Run the Heabsy 1214 NVFP4 checkpoint with a DSpark drafter, a patched [Basalt v0
 
 The five generated PHP programs passed 45/45 core checks and 17/25 additional checks. All eight failures involved NUL handling in the generated code. [Results and limitations](docs/v1.0.6.md) include stock v0.10.0, response lengths and cache reuse after edits.
 
-**Already running v1.0.5?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-from-v105). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all five patches before compiling.
+**v1.0.6 reporting fix.** The updated [source](patches/v0.10.0/06-draft-metrics.patch) counts drafts across internal continuations. Four-request acceptance was **88.07%** (previously reported as 90.93%). The measured throughput is unchanged. [Three repeat trials](docs/v1.0.6.md#repeat-trials) returned 15/15 answers and passed 135/135 core checks. [Refresh an existing v1.0.6 build](docs/operations.md#refresh-the-original-v106-build) to get the corrected counters.
+
+**Already running v1.0.5?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-from-v105). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all six patches before compiling.
 
 <details>
 <summary>Earlier releases</summary>

@@ -1,0 +1,109 @@
+--- a/serve/service.py
++++ b/serve/service.py
+@@ -442,6 +442,14 @@
+                             rest_of_ctx=rest_of_ctx, drained=drained,
+                         )
+                         counted_last, timed_last = self._count_pass(st, run_last, counted_last, timed_last, n - n_pass0)
++                        # Only a new DONE record belongs to this pass. A continuation has its own counters.
++                        if isinstance(run_last, dict) and run_last is not pass_last0:
++                            if run_last.get("drafts_offered") is not None and run_last.get("drafts_accepted") is not None:
++                                st["draft_offers_sum"] += int(run_last["drafts_offered"])
++                                st["draft_accepts_sum"] += int(run_last["drafts_accepted"])
++                                st["draft_passes"] += 1
++                            else:
++                                st["draft_incomplete"] = True
+                         if isinstance(run_last, dict) and run_last is not engine_last0 and run_last.get("finish") in ("error", "room"):
+                             finish = "error"          # the engine ended the request itself
+                             if run_last.get("finish") == "room":
+--- a/serve/service_finish.py
++++ b/serve/service_finish.py
+@@ -19,6 +19,7 @@
+                       generated=0, started=time.time(), first_token=None, tool=None, tail="",
+                       path=path, prompt_ms=None, decode_ms=None, decoded=None, passes=None, windows=None,
+                       window_tokens=None,
++                      draft_passes=0, draft_offers_sum=0, draft_accepts_sum=0, draft_incomplete=False,
+                       max_tokens=max_new, slot=None, reused=None, thread=threading.get_ident(),
+                       api="anthropic" if path == "/v1/messages" else "openai",
+                       model=getattr(self.request_ctx, "model", None) or self.model)
+@@ -108,6 +109,13 @@
+         if st.get("slot") is not None:
+             self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
+                                           "accepted": last.get("drafts_accepted"), "at": time.time()}
++        # The idle slot keeps its own last pass. Request metrics combine every pass.
++        if last and st.get("draft_incomplete"):
++            last.pop("drafts_offered", None)
++            last.pop("drafts_accepted", None)
++        elif last and (st.get("draft_passes") or 0) > 1:
++            last["drafts_offered"] = st["draft_offers_sum"]
++            last["drafts_accepted"] = st["draft_accepts_sum"]
+         ft = st.get("first_token")
+         ttft = ft - st["started"] if ft and st.get("started") else None
+         now_done = time.time()
+--- /dev/null
++++ b/serve/tests/test_draft_counts.py
+@@ -0,0 +1,65 @@
++"""Request counters must include the thinking pass before a forced answer."""
++import threading
++import unittest
++
++from serve.service import Service
++from serve.tests.test_thinking_budget_dialects import DeepseekCase, TimedEngine
++
++
++class EarlyEnd(TimedEngine):
++    """Emit EOS in reasoning, then answer after the service closes the block."""
++    single = False
++    second = (714, 774)
++
++    def generate(self, ids, max_new, sampling, cancel, embeddings=None, session=None, **kw):
++        self.prompts.append(list(ids))
++        case = self.case
++        if self.single:
++            text, counts = "OK" + case.close + "A", (3, 5)
++        elif self.tok.decode(ids).endswith(case.dialect.reasoning_close):
++            text, counts = "A", self.second
++        else:
++            text, counts = "OK", (4217, 5045)
++        tokens = self.tok.encode(text + case.end, parse_special=True)
++        try:
++            yield from tokens
++        finally:
++            self.last = dict(generated=len(tokens) - 1, prompt_tokens=len(ids), prompt_ms=5.0,
++                             decode_ms=2.0, finish="stop", reused=0, windows=1)
++            if counts is not None:
++                self.last.update(drafts_accepted=counts[0], drafts_offered=counts[1])
++
++
++class DraftCounts(unittest.TestCase):
++    def setUp(self):
++        c = DeepseekCase
++        self.engine = EarlyEnd(c, "")
++        self.svc = Service(self.engine, c.tok, c.template, dialect=c.dialect)
++        self.svc.answer_room = 0
++        self.ids = c.tok.encode("x" + c.opener, parse_special=True)
++
++    def request(self, expected, *, single=False, second=(714, 774)):
++        self.engine.single, self.engine.second = single, second
++        self.engine.prompts.clear()
++        rows = list(self.svc.run(self.ids, True, [], 400, {}, threading.Event()))
++        done, = (data for kind, data in rows if kind == "done")
++        times = done["timings"]
++        self.assertEqual(done["finish"], "stop")
++        self.assertEqual("".join(e.text for k, e in rows if k == "event" and e.kind == "content"), "A")
++        self.assertEqual(len(self.engine.prompts), 1 if single else 2)
++        self.assertEqual(times["decode_windows"], len(self.engine.prompts))
++        self.assertEqual((times.get("draft_n_accepted"), times.get("draft_n")), expected)
++        # Request totals must leave the engine's last DONE record intact.
++        self.assertEqual(self.engine.last.get("drafts_offered"), 5 if single else second and second[1])
++
++    def test_auto_close_and_next_request(self):
++        self.request((4931, 5819))
++        self.request((3, 5), single=True)
++
++    def test_no_proposals_in_answer(self):
++        self.request((4217, 5045), second=(0, 0))
++
++    def test_incomplete_counters_do_not_report_a_partial_rate(self):
++        self.request((None, None), second=None)
++        self.request((3, 5), single=True)
++

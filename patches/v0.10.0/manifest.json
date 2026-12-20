@@ -55,6 +55,21 @@
       "after": "f74065c33ec1e208eb0465474aeb5d94e0136362b7b6f5d754d30a12cbf94eaf",
       "part": "02-scheduler"
     },
+    "serve/service.py": {
+      "before": "9e405462815cc805530d00a1216fddd87c3d9ef0da7511031e9bc0718b1a0392",
+      "after": "ecd7e45786bd0d106afa6cfc6715f33b7389191fd3f8ae4cc2032b47625ff07d",
+      "part": "06-draft-metrics"
+    },
+    "serve/service_finish.py": {
+      "before": "911c4c7c39bb0f4338ae7289dff13aa56986cca7e8b9f27acb488f69548d07e8",
+      "after": "0611174c97d9abe4e56ec5d5d55b36f3cfc2d8d20eb8f05eaacb0eb2b822ac25",
+      "part": "06-draft-metrics"
+    },
+    "serve/tests/test_draft_counts.py": {
+      "before": null,
+      "after": "05fe5d5912cce70c4cfd45672f46a1e3cba4decd862ec78153caf5f221005ef5",
+      "part": "06-draft-metrics"
+    },
     "src/core/expert_tier.cpp": {
       "before": "5c4b37341fbb9839ec6cb6160661aa30a7df5e50a68441c8edd34db0e521ed89",
       "after": "a04097065c25585f8d7e5a7bc9cb86136cf22b554384dc4d444de4fdee85f915",
@@ -246,7 +261,8 @@
     "02-scheduler.patch": "42838d24db9c49ea14f09e1111f39f800e502e15bfaa4b753586451ab438f366",
     "03-dspark.patch": "ae4d10a5ed258c8c94c0322076243f3e1b5b5d53b03495d56f7f2ed7314a5369",
     "04-compact.patch": "4ee22b64678fe741e59ee64a51191d350480deae29e1d2c2bfed1f0ef2fc937a",
-    "05-prefill.patch": "273ec8a97d8289057622ac59b81268f1d7b0d683245f486ae48ace6a34f3bed8"
+    "05-prefill.patch": "273ec8a97d8289057622ac59b81268f1d7b0d683245f486ae48ace6a34f3bed8",
+    "06-draft-metrics.patch": "60a8642dcb1b5446bb56f5f6d428ad705cb5ffa458e14a94fa093e7d3ef4abed"
   },
   "archive": "15e2f3114362bf5127e1adbef4c054b7e954b01ea48f361939e24c2eb30b7aba"
 }

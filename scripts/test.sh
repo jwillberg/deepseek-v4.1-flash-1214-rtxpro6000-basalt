@@ -20,7 +20,7 @@ conf=json.loads(__import__("subprocess").check_output(["docker","compose","confi
 service=conf["services"]["heabsy"]
 assert service["ports"][0]["host_ip"]=="127.0.0.1"
 assert len(service["deploy"]["resources"]["reservations"]["devices"][0]["device_ids"])==1
-assert service["image"]=="deepseek-basalt:0.10.0-sm120-r12-source"
+assert service["image"]=="deepseek-basalt:0.10.0-sm120-r12.1-source"
 assert str(service["environment"]["BASALT_COHORT61"]) in ("0","1")
 tree = Path(Path(".build/runtime-source").read_text().strip())
 for name in ["process_slots.py", "process_batch.py", "hot_prefill.py"]:

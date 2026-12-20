@@ -15,7 +15,7 @@ if [[ ! -f $archive ]];then
 fi
 tree="$work/source"
 python3 "$bundle/prepare.py" --archive "$archive" --output "$tree"
-PYTHONPYCACHEPREFIX="$work/cache" python3 -m compileall -q "$tree/serve/engine"
+PYTHONPYCACHEPREFIX="$work/cache" python3 -m compileall -q "$tree/serve"
 mkdir "$work/.build"
 # Point the existing tests at the candidate without touching the conversion or production pointer.
 printf '%s\n' "$tree" >"$work/.build/runtime-source"
@@ -44,11 +44,12 @@ grep -q 'Refusing to overwrite' "$work/overwrite"
 python3 "$bundle/prepare.py" --verify "$tree"
 if [[ ${1:-} == --build ]];then
     docker build --platform linux/amd64 --build-arg JOBS="${JOBS:-4}" \
-       -t deepseek-basalt:0.10.0-sm120-r12-source -f Dockerfile "$tree"
+       -t deepseek-basalt:0.10.0-sm120-r12.1-source -f Dockerfile "$tree"
     docker run --rm --network none --cpus=2 --memory=1g --cap-drop=ALL \
       -e NVIDIA_VISIBLE_DEVICES=void --entrypoint .venv/bin/python \
-      deepseek-basalt:0.10.0-sm120-r12-source -B -m unittest serve.tests.test_parallel_slots \
-      serve.tests.test_prompt_progress serve.tests.test_engine_restart serve.tests.test_cache_clear
+      deepseek-basalt:0.10.0-sm120-r12.1-source -B -m unittest serve.tests.test_parallel_slots \
+      serve.tests.test_prompt_progress serve.tests.test_engine_restart serve.tests.test_cache_clear \
+      serve.tests.test_draft_counts serve.tests.test_thinking_budget_dialects serve.tests.test_concurrency
 fi
 printf '\n' >>"$tree/include/tight85.hpp"
 if python3 "$bundle/prepare.py" --verify "$tree" 2>"$work/modified";then exit 1;fi

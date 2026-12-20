@@ -1,7 +1,7 @@
 name: deepseek-basalt
 services:
   heabsy:
-    image: deepseek-basalt:0.10.0-sm120-r12-source
+    image: deepseek-basalt:0.10.0-sm120-r12.1-source
     pull_policy: never
     environment:
       BASALT_HOT_PREFILL: "${BASALT_HOT_PREFILL:-1}"
