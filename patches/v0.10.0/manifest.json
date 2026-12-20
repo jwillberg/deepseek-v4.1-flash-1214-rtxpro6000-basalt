@@ -1,0 +1,252 @@
+{
+  "files": {
+    "include/basalt/admit61.inc": {
+      "before": null,
+      "after": "facc8cabe95132781b50b61243d78e70833d3d9a4647848da18a801819a58094",
+      "part": "05-prefill"
+    },
+    "include/basalt/core/conversation_cache.hpp": {
+      "before": "983978ce25558bb070b64cb0a463cce800350c41b452f8d5b2e291f2435e9cfd",
+      "after": "456eaea1ce33493195898c8a38490ca03f9838ac257eae1ffcbeb5eb3a7f1d37",
+      "part": "01-runtime"
+    },
+    "include/basalt/core/loader.hpp": {
+      "before": "fc3c3134c0c32dfedf02d5ae706e0c8845db4eb19ae6cae8abbb5f3b0cab0cca",
+      "after": "615a6b54ce6d19559cf6db100ad9cf32444caee23cbaa17cb11ea00508158d2e",
+      "part": "01-runtime"
+    },
+    "include/basalt/group61.hpp": {
+      "before": null,
+      "after": "73a1e39d2ccaf3fcbaa0b3f07df46b2805cd1d6b162d99befc7188a65584029a",
+      "part": "05-prefill"
+    },
+    "include/basalt/model/adapter.hpp": {
+      "before": "7ec3af4fb97dff394d8327875673151bddf14b1db2158d0b244ef9ec115ef6bf",
+      "after": "fdbcc820ba1483435479ea94b1e8325a0056184790298e5abc3d700a99b41f70",
+      "part": "01-runtime"
+    },
+    "include/basalt/prefill/moe_mmq.hpp": {
+      "before": "dfc8da9cf08e92b528ddd6e4d2f7dba4a74cd21e30ebd33f9acccf4a8c5beacf",
+      "after": "4bb206ed83acebf63f4d12a70125524a065839a6c6b450e5820476a1a673b566",
+      "part": "04-compact"
+    },
+    "include/basalt/session61.inc": {
+      "before": null,
+      "after": "d2e2e903310166ffb0487cccd3463251103bca46af90810518dfddfb4058d8ba",
+      "part": "05-prefill"
+    },
+    "include/tight85.hpp": {
+      "before": null,
+      "after": "a480ac74073a8ce57bc8eef6ceb9f5e66c928114ffe67d654196d85630513c34",
+      "part": "04-compact"
+    },
+    "serve/engine/hot_prefill.py": {
+      "before": null,
+      "after": "41548fd6a683ecaa5acb1e3ae329a4dcab694b87ac31d4ea7dd5ddc49eab6f1f",
+      "part": "02-scheduler"
+    },
+    "serve/engine/process_batch.py": {
+      "before": "3fb8ae119186ae410a8c42f9ba609b156db1a9f1c60ed26c9d4aae0507ca8f7a",
+      "after": "0f6e9c9dd2b82605279e7577f9bfa9c80cf1619c5f8f0edfc727cb4eb4b36598",
+      "part": "02-scheduler"
+    },
+    "serve/engine/process_slots.py": {
+      "before": "95694716164adcb7b0ecb8e3ee627281011169bb8864487df262180fb781dbd2",
+      "after": "f74065c33ec1e208eb0465474aeb5d94e0136362b7b6f5d754d30a12cbf94eaf",
+      "part": "02-scheduler"
+    },
+    "src/core/expert_tier.cpp": {
+      "before": "5c4b37341fbb9839ec6cb6160661aa30a7df5e50a68441c8edd34db0e521ed89",
+      "after": "a04097065c25585f8d7e5a7bc9cb86136cf22b554384dc4d444de4fdee85f915",
+      "part": "04-compact"
+    },
+    "src/core/expert_tier_ram.cpp": {
+      "before": "37514687f2a65e86b01feaa75993d8c2c8151f93e4a0fb08830586e413d27eb3",
+      "after": "d7560407ee946dd4dd25a1d939944d5a78080bdf1f3f4bab8edbfe24e3a7b294",
+      "part": "04-compact"
+    },
+    "src/core/loader.cpp": {
+      "before": "a56691771bbb62c78b70df5b9f172cccb70affb6d1580d4d86aafd8b11a28076",
+      "after": "abab4dc2ed5f5c53c770ee4f47adeda857880c2bce77545b541a7bcddee3543d",
+      "part": "04-compact"
+    },
+    "src/kernels/cpu/nvfp4_avx512.cpp": {
+      "before": "580c1d3be285f72a949b1594c9245595992ba1a5d73dcf3acad239bf77229226",
+      "after": "1188bd4c8743b07e6573aee797fc456b238c18f8c0aa7e0af54dd5f51cb003b5",
+      "part": "04-compact"
+    },
+    "src/kernels/cuda/iq_kernels.cu": {
+      "before": "fe2d603761efdb7d94b523d8a48eb8fa812bd3979986019f097673dc09e0b0c4",
+      "after": "ef85cb1426ac8757e9adc46b0ceaa0bd71e2a66d966e662946cd3e8b1fa23454",
+      "part": "04-compact"
+    },
+    "src/kernels/cuda/iq_kernels_formats.cuh": {
+      "before": "2e5c8694a63ecbaf444d714046292ad71a0dfee4a5d962fa77fb8213bf77a095",
+      "after": "e380796b25a1333b20d05c5582fceb9f54ceedbf757a1c7a6578edc9bc4b6aeb",
+      "part": "04-compact"
+    },
+    "src/kernels/cuda/sampler_wide.cuh": {
+      "before": "4ed76f579a2ccf7589e41498772d07b74700d8c0f1a1b30f98406cac1483c6e6",
+      "after": "e103891c53a8182733591c743a9f1e45b34e9e75efdc8b2954e80e2c82a8c460",
+      "part": "03-dspark"
+    },
+    "src/models/deepseek41/attn_batch.cpp": {
+      "before": "fb7253171c2902a2c4b02a55372f7be4e7151ccf6f91d36c9e9a67d0054565c1",
+      "after": "16bf05a87d840c6f518343f543e303ae4b0e7995ff246bf83adc81f60a6b44af",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/dspark_kernels.cu": {
+      "before": "be9f4dcb77ed0fd860663c109f931414e6fc0fcc2550faec9a530652de5b3412",
+      "after": "be1c643c26cd4cabd804cc5333d1f7998d224198e83a488b81c3c92fb145ca40",
+      "part": "03-dspark"
+    },
+    "src/models/deepseek41/model.cpp": {
+      "before": "0ca656ec5874179809acbd5b926542bc6887e230994cb232a12ec19578f538ea",
+      "after": "68212bca8170834be4ecfb8e8047f020155ff45d514d9ade15be01f3b412e823",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/ops_kernels.cpp": {
+      "before": "cee6af139e04dc31963e691ccae50877d5039f2f51f0e2c41fd07ee90bda7dbb",
+      "after": "8544ec220a7ba650f8e70658cd1273a03234459fe41db5c68554b361030fe1a7",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/ops_kernels_routed.cpp": {
+      "before": "80ba1942890e4020766c829025d7fe3612a3e30ead77ec07c04a69b1e95f1a52",
+      "after": "8ad777788ccb409709f8753276a8b06d963630a3bf2a0e849961fac7eb69ffd7",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/prefill.cpp": {
+      "before": "e09419a4d682fd64945a57a8921fd211ce9ff1d1dd7f2bde430e2bcea9a2751b",
+      "after": "dceec11b0c464c599075e0920059866d88d5680442f692ec7e96fdc6c4f99891",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/prefill_ffn.cpp": {
+      "before": "16705f49535de975f48a2ccf8d6acd092fef934a10a78b25a386fa2412f6304d",
+      "after": "351b750d48a76a25236d519ab45d5f3c9da3e05a6043bb10b3aa8c44fdda464b",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/prefill_ffn.cu": {
+      "before": "c42bc529ee90f1d0d9fb94854c88f8fa2d2042763ca908482990c5dfc670eb2b",
+      "after": "8634181889789b59cfb53f1144ef100f7b333c07c46745c36efda350429f8a3f",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/prefill_ffn.hpp": {
+      "before": "7765c6f0bdbba4f38651a94263e70b8c0b2c8cc1ce13c2058243555d5aeb1103",
+      "after": "db0ef240fa35eb835e477d0f5a9af3186fee2d5e5d650d59bc03616e721a3254",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/prefill_ffn_ahead.cpp": {
+      "before": "6da4d2fb793cff35e0e192642679b5221a56c97fe29c1385a6844fc81e8a48bb",
+      "after": "c5a2b418499462b58a501427945c746383fb52541343c709b59ede02a0ed13ef",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/prefill_ffn_internal.hpp": {
+      "before": "dd690df087cb2e89361dac0c0cb88292bccec34e55c2d964203b43dc1940e67c",
+      "after": "48575444be6e9c668f168500dd2287a594d81db5001cb77273ef90e945f6595e",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/prefill_plan.hpp": {
+      "before": "10c360233c5cacc47b9d33d009a943accca72680374f6c59f2e178451ef5eaeb",
+      "after": "6997cf7d53304333f4d8afc5267650228bca850d15f60e6b0fe8833ddd6985c0",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/session_internal.hpp": {
+      "before": "603a983094dd0081cfabb6c49c791ad9c2b9cc34030f5d05987629b89da55e58",
+      "after": "d91c353844ac04f104a795b026f5d74f4c4cb61c3cc83a5e7ec820f03ca3a0ca",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/session_prompt.cpp": {
+      "before": "d71f7793b46f52105134fb4fcf12511b1d4e427572bc41106ee7d6183f1ac2ba",
+      "after": "40959a2678b1aafbb146323149cf7db40f4b19879e7dbf9f8a871d8b93148119",
+      "part": "05-prefill"
+    },
+    "src/models/deepseek41/session_state.cpp": {
+      "before": "b2cd2fc0bbe6f75efb35b6bd6dc686183127ac00e0b00b9c6013e59fe6562e7f",
+      "after": "aa7bf16fffe175cb6dde9a9ea1e4d164d140a9a5285f50dc5b085d4539bb49df",
+      "part": "05-prefill"
+    },
+    "src/prefill/mmq/mmq.cuh": {
+      "before": "1f78017f4213184ee1ee1097cc0168e5c84010256028b547438699f394a88f4e",
+      "after": "97dc3f10dd3f62cf17b6fa5dd7b5e6603930f543476d275c901d75b9a79014d5",
+      "part": "04-compact"
+    },
+    "src/prefill/mmq/mmq_load_tiles.cuh": {
+      "before": "0c42b9a38b549b77ca952503e91c1f9e7ecdd73c0093439e16ad48a55061126d",
+      "after": "3e5b852f20784c9a5f06a7f709d482edde1131a8292206deb1627c33f24d9c04",
+      "part": "04-compact"
+    },
+    "src/prefill/moe_mmq.cu": {
+      "before": "1c0eea9c9351ae32b74a344b566051b634f9fcf19df64b0f7e3a2259fe34b1cb",
+      "after": "c19d31aa2c473785315a0c946cb49012c360fb311126d88fc2560c2c6e7be05c",
+      "part": "04-compact"
+    },
+    "src/program/serve/prompt_handles.cpp": {
+      "before": "4dc66be7bee5e71956c73388fdf88da1ad23ae9163ca947e417c156ee532bb36",
+      "after": "8ad13859102a607c7f11ad0b68fc9706e0b698609bdb3ccb8ea3f8644ab0d248",
+      "part": "01-runtime"
+    },
+    "src/program/serve/prompt_parts.hpp": {
+      "before": "6bc1422dae5303fa8ff17e9ff88a93f5b8aecc58313666cc85f41c11e9544a23",
+      "after": "55aed55ef11d7eb05d62cc99d9972127d5cd17d32e1f8b441093bc5f01bb6178",
+      "part": "01-runtime"
+    },
+    "src/program/serve/prompt_window.hpp": {
+      "before": "21dfdc7e8452d6bf88f32b927cbfa61366d53f86bea6ebc5de0f8c28fbe2a41e",
+      "after": "1d30d2b83e444e148fb47a44741b0b6b8c1bffd7de2ebc60941d3d4f19d3c472",
+      "part": "01-runtime"
+    },
+    "src/program/serve/request.hpp": {
+      "before": "3cd77520916472c7b9ae954ebfe757830ae3b8b5944c7f1ef2ada843a442893f",
+      "after": "e3f8361753972c178ad8986d211692db6700ca86bfcdc4bf8a18781661e2e178",
+      "part": "01-runtime"
+    },
+    "src/program/serve/request_finish.cpp": {
+      "before": "d15bd1b3142dc2acfa8d6bc10d2ffc61e0faace33eb12f8b076fdb22e3a1d82f",
+      "after": "1b72c99fed51f188c8eeb6b94e2a4680475c2406988ca841ccc305d34c8318f6",
+      "part": "01-runtime"
+    },
+    "src/program/serve/request_prefill.cpp": {
+      "before": "c3ec0d951183388dde102e9c5352f92d9d632ccad7352da98d77e250be09ec00",
+      "after": "f21c0da6fe448af80a269c032cc7f64e34ec857d2a970e90f7fdb1de4c5c40c5",
+      "part": "01-runtime"
+    },
+    "src/program/serve/request_restore.cpp": {
+      "before": "08af9d8e8fc0ba6defa7e0f500bc0d65aff4bd596b9299bf224538ce2f11f080",
+      "after": "dc3d104d12b799110d4c835c409eb29c155dbce6c51f90525d84bd133c2fe745",
+      "part": "01-runtime"
+    },
+    "src/program/serve/runtime.cpp": {
+      "before": "631c24526598b8bc1a15cb9f44181bd89077271b469d6dbcdc67743f4cb7ae71",
+      "after": "a69ff494dc9e8f9058f4fb73761b816571ef651dd1dbb99a412cfb6fca1eeb23",
+      "part": "01-runtime"
+    },
+    "src/program/serve/session_request.cpp": {
+      "before": "7fc5cc72bb1ee14b852ac9b4755e60d10ac3d394e72343be92a0551c27a671af",
+      "after": "9ec48e6d5b96e4a794fb823b6eba0c04dea60961e51bf9f42720d0e1f4dc6f31",
+      "part": "01-runtime"
+    },
+    "src/program/serve/session_request_read.cpp": {
+      "before": "d1aa5c8ca088b99ea3555428fdf1cf811ef6cd845a3c0a3d6b385212b203af63",
+      "after": "9443aac08fa21583718e4be33e29fccbb4b591863e1a0b0c858c72f7d97c3f2b",
+      "part": "01-runtime"
+    },
+    "src/program/serve/session_runtime.hpp": {
+      "before": "d0cb871724af281cf9416d2a91e13dc247111991b0250acc036d27d29534d349",
+      "after": "b9df1eb6b160f074223dfa5b9bbb0b81b90aadf9f3071d11de9002853ab76899",
+      "part": "01-runtime"
+    },
+    "src/program/serve/session_write.cpp": {
+      "before": "430bfb5270ceb12a9e68f787d362e84bd2d4b9c08fab04fecc83289e673d1c10",
+      "after": "3f093838b69412ca5ce6bd6953328bde3328741eee4d42fa7e8225200e4174d0",
+      "part": "01-runtime"
+    }
+  },
+  "patches": {
+    "01-runtime.patch": "14f63b335b1bbc7e788670f17d7bcc4ed158115d453cc00a8280e62918d0b467",
+    "02-scheduler.patch": "42838d24db9c49ea14f09e1111f39f800e502e15bfaa4b753586451ab438f366",
+    "03-dspark.patch": "ae4d10a5ed258c8c94c0322076243f3e1b5b5d53b03495d56f7f2ed7314a5369",
+    "04-compact.patch": "4ee22b64678fe741e59ee64a51191d350480deae29e1d2c2bfed1f0ef2fc937a",
+    "05-prefill.patch": "273ec8a97d8289057622ac59b81268f1d7b0d683245f486ae48ace6a34f3bed8"
+  },
+  "archive": "15e2f3114362bf5127e1adbef4c054b7e954b01ea48f361939e24c2eb30b7aba"
+}

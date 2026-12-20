@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Adapted from Basalt v0.8.0 under MIT, see patches/LICENSE.
+# Adapted from Basalt v0.10.0 under MIT, see patches/LICENSE.
 # Build via ./build.sh using only the prepared Basalt source as context.
 ARG CUDA_TAG=13.4.3
 

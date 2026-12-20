@@ -1,11 +1,11 @@
-"""Run without a GPU, after scripts/sources.sh."""
+"""Run without a GPU, after scripts/runtime-source.sh."""
 import runpy
 import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 
-tree = Path(Path(".build/r11-compact-source").read_text().strip())
+tree = Path(Path(".build/runtime-source").read_text().strip())
 mod = runpy.run_path(str(tree / "serve/engine/hot_prefill.py"))
 plan, remember = mod["plan"], mod["remember"]
 engine = SimpleNamespace(gen=1, slot_cv=threading.Condition())

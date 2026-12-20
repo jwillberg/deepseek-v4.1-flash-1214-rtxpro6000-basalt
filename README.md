@@ -1,10 +1,17 @@
 # DeepSeek V4.1 Flash 1214 on one RTX PRO 6000 Blackwell
 
-Run the Heabsy 1214 NVFP4 checkpoint with a DSpark drafter, a patched Basalt 0.8.0 engine and Docker Compose. The GPU holds the hottest experts. The CPU and system memory handle the rest. The server exposes an OpenAI-compatible text API on loopback. No Qwen image, LiteLLM or second GPU is required.
+Run the Heabsy 1214 NVFP4 checkpoint with a DSpark drafter, a patched [Basalt v0.10.0](https://github.com/jesdga95/basalt/releases/tag/v0.10.0) engine and Docker Compose. The GPU holds the hottest experts. The CPU and system memory handle the rest. The server exposes an OpenAI-compatible text API on loopback. No Qwen image, LiteLLM or second GPU is required.
 
 **Reference deployment** · 96 GB VRAM · 512 GiB host RAM · 4 active slots · up to 1,048,576 tokens per slot · 32 parked conversations sharing 8 GiB of RAM.
 
-In one reference run a cold 100,181-token prompt reached **5,058 prefill tokens/s**. A follow-up reached its first token in **0.35 s**. [Measurements and limitations](docs/results.md) explain which settings and binaries were tested.
+**[v1.0.6](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.6)** brings lightweight prompt checkpoints and a faster DSpark proposal lookup to the single-GPU runtime. A cold 100K PHP prompt took **16.45 s** to read (6,084 tokens/s), down from 19.06 s on v1.0.5. Generation reached **110.2 tokens/s** alone and **176.1 tokens/s combined** while all four clients were generating.
+
+The five generated PHP programs passed 45/45 core checks and 17/25 additional checks. All eight failures involved NUL handling in the generated code. [Results and limitations](docs/v1.0.6.md) include stock v0.10.0, response lengths and cache reuse after edits.
+
+**Already running v1.0.5?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-from-v105). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all five patches before compiling.
+
+<details>
+<summary>Earlier releases</summary>
 
 **v1.0.5** · [Download the ready-to-run Basalt model](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca) with DSpark. Skip local conversion using [the verified downloader](docs/models.md#download-the-prebuilt-pack). The [compact expert cache](docs/compact.md) fits 102 decode experts per layer on the reference card, up from 93. All 15,360 experts passed a byte-for-byte round trip. Throughput was similar in our 100K PHP sample.
 
@@ -16,6 +23,8 @@ In one reference run a cold 100,181-token prompt reached **5,058 prefill tokens/
 
 **v1.0.1** · [Joint short prefill, measurements and rollback](docs/checkpoint.md). Four concurrent short prompts finished in 6.38 s versus 17.36 s with ordinary admission in one controlled run.
 
+</details>
+
 ## Requirements
 
 | Resource | Reference and planning guidance |
@@ -24,7 +33,7 @@ In one reference run a cold 100,181-token prompt reached **5,058 prefill tokens/
 | Host | Linux x86-64, 64 vCPUs on the reference host. Use a high-bandwidth CPU with AVX-512, populated memory channels and a fast PCIe link. The container has a 36 CPU quota and 28 pool workers. |
 | **Minimum RAM (estimated)** | **384 GiB** for a dedicated DeepSeek inference host. Untested at this capacity. See [memory checks](docs/operations.md#host-memory). |
 | **Recommended RAM** | **512 GiB**. Budget separately for other models and services. |
-| **Measured RAM usage** | **309.8 GiB** peak in the compact trial. The earlier reference used 334.7 GiB in one observation. The container limit remains 372 GiB. Usage varies with workload. |
+| **Measured RAM usage** | **310.6 GiB** peak in the v1.0.6 trial. The earlier reference used 334.7 GiB in one observation. The container limit remains 372 GiB. Usage varies with workload. |
 | **VRAM** | **96 GB** on a single RTX PRO 6000 Blackwell. |
 | Storage | The final model alone occupies 398.1 GiB. Allow at least 450 GiB free for the prebuilt download, plus Docker and caches. For conversion, budget **1.7 TiB free** on a local filesystem, plus Docker space. |
 | Software | NVIDIA driver compatible with CUDA 13, NVIDIA Container Toolkit, Docker Engine with Compose v2 or newer, Bash, curl, tar, patch, Python 3.12 and venv. The original host used driver 595.104.02. |
@@ -40,7 +49,9 @@ nvidia-smi -L
 free -h
 df -h .
 docker compose version
-docker run --rm --gpus all nvidia/cuda:13.4.3-runtime-ubuntu24.04 nvidia-smi -L
+# Choose the free host card, then set the same GPU_ID in .env.
+GPU_ID=0
+docker run --rm --gpus "device=$GPU_ID" nvidia/cuda:13.4.3-runtime-ubuntu24.04 nvidia-smi -L
 ./serve.sh init
 ./build.sh
 ```
@@ -81,15 +92,13 @@ The second command sends a synthetic prefix and a follow-up. It measures streami
 ## What's included
 
 - [Build](build.sh) and [Dockerfile](Dockerfile) for an independent Linux amd64 image. Only the prepared Basalt source directory enters the build context.
-- [Joint prefill patch](patches/cohort.patch) for short prompts.
-- [Reversible NVFP4 expert layout](patches/compact.patch) with AVX-512, CUDA decode and MMQ prefill readers. Set `BASALT_TIGHT85=0` in `.env` to use the previous layout.
-- [Long-prompt pairing patch](patches/long-pairs.patch) with a 1,536 MiB reserve and a lower-memory fallback.
-- [Concurrent 16K window patch](patches/window.patch) including compact CPU input transfers.
-- [Priority and pause patch](patches/hot-prefill.patch) for the four-slot profile.
-- [Engine patch](patches/sm120.patch) for DSpark, prompt processing and conversation checkpoints.
+- [Versioned inference patch set and upgrade instructions](patches/v0.10.0/README.md) with a [manifest](patches/v0.10.0/manifest.json) and [offline checks](scripts/check-v010.sh).
+- [Checkpoint and session handling](patches/v0.10.0/01-runtime.patch), [four-slot scheduling](patches/v0.10.0/02-scheduler.patch) and [DSpark sampling](patches/v0.10.0/03-dspark.patch).
+- [Reversible NVFP4 expert layout](patches/v0.10.0/04-compact.patch) with AVX-512, CUDA decode and MMQ prefill readers. Set `BASALT_TIGHT85=0` in `.env` to disable it.
+- [Long prompt processing](patches/v0.10.0/05-prefill.patch) with intermediate checkpoints, 16K pairing and a lower-memory fallback.
 - [Compose service](compose.yaml), [model preparation](docs/models.md), [reference hashes](reference.json), [44-shard manifest](shards.json) and [smoke test](bench/check.py).
 - [Reproduction status](docs/results.md). Rebuilding the complete model requires additional downloads and substantial disk I/O.
 
 ## Credits and licensing
 
-Based on [Basalt](https://github.com/jesdga95/basalt/tree/v0.8.0), including the upstream [tool-turn checkpoint fix](https://github.com/jesdga95/basalt/commit/c9dfe786c97c69e17ae86eb0cda76d53df1e0bd6). The upstream MIT notice is preserved in [patches/LICENSE](patches/LICENSE). Model weights, tokenizer data, CUDA images and dependencies retain their respective terms. No weights, credentials, inference histories or prebuilt binaries are distributed here.
+Based on [Basalt](https://github.com/jesdga95/basalt/tree/v0.10.0), including the upstream [tool-turn checkpoint fix](https://github.com/jesdga95/basalt/commit/c9dfe786c97c69e17ae86eb0cda76d53df1e0bd6). The upstream MIT notice is preserved in [patches/LICENSE](patches/LICENSE). Model weights, tokenizer data, CUDA images and dependencies retain their respective terms. No weights, credentials, inference histories or prebuilt binaries are distributed here.

@@ -1,0 +1,26 @@
+name: Check Basalt v0.10.0 patch set
+on:
+  pull_request:
+    paths:
+      - 'patches/v0.10.0/**'
+      - 'scripts/check-v010.sh'
+      - 'scripts/runtime-source.sh'
+      - 'build.sh'
+      - 'compose.yaml'
+      - 'Dockerfile'
+      - 'scripts/test_*'
+      - '.github/workflows/check-basalt-010.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/runtime-source.sh
+      - run: bash scripts/check-v010.sh
+      - run: docker compose config -q

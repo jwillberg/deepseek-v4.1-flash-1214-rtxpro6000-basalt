@@ -1,0 +1,121 @@
+--- a/src/kernels/cuda/sampler_wide.cuh
++++ b/src/kernels/cuda/sampler_wide.cuh
+@@ -230,15 +230,30 @@
+     if (t < p.n_drawn && p.drafts != nullptr && p.q_ids != nullptr && p.q_n > 0) {
+         const int d = p.drafts[t];
+         const int* qi = p.q_ids + (size_t) t * p.q_n;
+         const int qn = p.q_n < kWideMaxQ ? p.q_n : kWideMaxQ;
+         const int* irow = ids + (size_t) t * n_vocab;
+-        for (int i = lo; i < hi; ++i) {
++        // The inverse of the small proposal support. Bucket collisions still compare
++        // full token IDs, in the same order as the scalar loop. No p or q is changed.
++        static_assert(kWideMaxQ <= 64);
++        __shared__ unsigned long long candidates[256];
++        for (unsigned j = threadIdx.x; j < 256; j += 32) candidates[j] = 0;
++        __syncwarp();
++        for (int j = (int)threadIdx.x; j < qn; j += 32)
++            atomicOr(&candidates[(unsigned)qi[j] & 255u], 1ull << j);
++        __syncwarp();
++        const int beg = min(n, (int)blockIdx.x * 32 * C);
++        const int end = min(n, ((int)blockIdx.x + 1) * 32 * C);
++        for (int i = beg + (int)threadIdx.x; i < end; i += 32) {
+             const int v = irow[i];
+             if (v == d) r.dpos = i;
+-            for (int j = 0; j < qn; ++j)
++            unsigned long long mask = candidates[(unsigned)v & 255u];
++            while (mask) {
++                const int j = __ffsll((long long)mask) - 1;
+                 if (qi[j] == v) { r.qpos_arr[j] = i; break; }
++                mask &= mask - 1;
++            }
+         }
+     }
+ }
+ 
+ /// The picks and the query probabilities: one thread per row.
+--- a/src/models/deepseek41/dspark_kernels.cu
++++ b/src/models/deepseek41/dspark_kernels.cu
+@@ -1,11 +1,11 @@
+ // src/models/deepseek41/dspark_kernels.cu - device kernels of the DSpark drafter (see dspark_kernels.hpp).
+ #include "models/deepseek41/dspark_kernels.hpp"
+ 
+ #include "basalt/kernels/mxfp4_scale.hpp"
+ #include "basalt/kernels/q8_1_fm.cuh"
+-#include "../../kernels/cuda/philox.cuh"
++#include "kernels/cuda/philox.cuh"
+ 
+ #include <cuda_fp16.h>
+ #include <cuda_runtime.h>
+ 
+ #include <stdexcept>
+@@ -254,10 +254,49 @@
+     const int32_t tok = dtok_batch[(size_t) s * tok_stride + step_i];
+     out[(size_t) s * kMarkovRank + threadIdx.x] = bf16f(w1[(size_t) tok * kMarkovRank + threadIdx.x]);
+ }
+ 
+ // One warp per vocab row; a lane takes 8 consecutive ranks (one 16-byte load).
++// Compile in the original dspark_kernels.cu translation unit for the isolated experiment.
++// Each lane reads its eight w1 values once. Keep the 256-term dot product order unchanged.
++template<int S>
++__global__ void lab_bias_small(const uint16_t* __restrict__ w2, const float* __restrict__ w1,
++                              const float* __restrict__ logits, int V, int n, int step, float* __restrict__ col) {
++    const int row = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
++    const int lane = threadIdx.x & 31;
++    if (row >= V) return;
++    const uint4 q = *reinterpret_cast<const uint4*>(w2 + (size_t)row * 256 + lane * 8);
++    const unsigned words[4]={q.x,q.y,q.z,q.w};
++#pragma unroll
++    for(int s=0; s<S; ++s) {
++        const float4* r=reinterpret_cast<const float4*>(w1+s*256+lane*8);
++        const float4 a=r[0], b=r[1];
++        const float v[8]={a.x,a.y,a.z,a.w,b.x,b.y,b.z,b.w};
++        float acc=0.f;
++#pragma unroll
++        for(int j=0;j<4;++j) {
++            acc += __uint_as_float(words[j]<<16)*v[2*j];
++            acc += __uint_as_float(words[j]&0xffff0000u)*v[2*j+1];
++        }
++        acc=warp_sum(acc);
++        if(!lane) col[(size_t)s*V+row]=logits[((size_t)s*n+step)*V+row]+acc;
++    }
++}
++static bool lab_bias_dispatch(const uint16_t* w2,const float* w1,const float* logits,int V,int S,int n,int step,float* col,void* stream) {
++    if ((reinterpret_cast<uintptr_t>(w1)&15u)!=0 || V<=0) return false;
++    switch(S){
++#define LAB_SHAPE(N) case N: lab_bias_small<N><<<(V+7)/8,256,0,(cudaStream_t)stream>>>(w2,w1,logits,V,n,step,col); break;
++        LAB_SHAPE(1)
++        LAB_SHAPE(2)
++        LAB_SHAPE(3)
++        LAB_SHAPE(4)
++#undef LAB_SHAPE
++        default:return false;
++    }
++    return true;
++}
++
+ __global__ void k_markov_bias(const uint16_t* __restrict__ w2, const float* __restrict__ w1p,
+                               const float* __restrict__ logits, int n_vocab, float* __restrict__ col) {
+     __shared__ float p[kMarkovRank];
+     for (int i = threadIdx.x; i < kMarkovRank; i += blockDim.x) p[i] = w1p[i];
+     __syncthreads();
+@@ -587,18 +626,20 @@
+     check("dspark_markov_gather_batch");
+ }
+ 
+ void dspark_markov_bias(const uint16_t* w2, const float* w1p, const float* logits, int n_vocab, float* col,
+                         void* stream) {
++    if (lab_bias_dispatch(w2,w1p,logits,n_vocab,1,1,0,col,stream)) { check("sm120_small_bias"); return; }
+     k_markov_bias<<<(n_vocab * 32 + 255) / 256, 256, 0, (cudaStream_t) stream>>>(w2, w1p, logits, n_vocab, col);
+     check("dspark_markov_bias");
+ }
+ 
+ void dspark_markov_bias_batch(const uint16_t* w2, const float* w1p_batch, const float* logits, int n_vocab, int n_slots,
+                               int slot_logit_rows, int step_i, float* col_batch, void* stream) {
+     if (n_slots < 1 || n_slots > kDsparkMaxBatchSlots)
+         throw std::invalid_argument("dspark_markov_bias_batch: n_slots");
++    if (lab_bias_dispatch(w2,w1p_batch,logits,n_vocab,n_slots,slot_logit_rows,step_i,col_batch,stream)) { check("sm120_small_bias"); return; }
+     k_markov_bias_batch<<<(n_vocab * 32 + 255) / 256, 256, 0, (cudaStream_t) stream>>>(
+         w2, w1p_batch, logits, n_vocab, n_slots, slot_logit_rows, step_i, col_batch);
+     check("dspark_markov_bias_batch");
+ }
+ 

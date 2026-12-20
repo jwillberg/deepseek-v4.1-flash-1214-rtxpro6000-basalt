@@ -1,5 +1,7 @@
 # Reference runs and reproduction status
 
+[**v1.0.6 results**](v1.0.6.md) compare stock and optimized Basalt v0.10.0 with the earlier deployment. The sections below preserve the measurements for previous releases.
+
 [v1.0.5 compact expert results](compact.md) cover one and four 100K PHP requests. The [published file](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca) differs from the original test pack only in metadata and the corresponding header fields.
 
 [v1.0.4 shared long-prompt results](long-pairs.md) cover rotating pairs, workspace, late cache hits and the time until actual PHP output.
@@ -8,7 +10,7 @@
 
 See [v1.0.2 scheduling results](hot-prefill.md) for mixed cold and cached requests and the cost of pausing a 100K prefill. The original measurements below predate that change.
 
-## What ran on hardware
+## Original reference deployment
 
 The reference host ran Basalt 0.8.0 with Linux x86-64, a single NVIDIA RTX PRO 6000 Blackwell Server Edition (97,887 MiB reported), driver 595.104.02, 64 virtual CPUs and about 503 GiB of RAM visible. Other GPUs were excluded from the container. Host workloads and sampling vary. Figures below are observations from December 2026 on this host.
 

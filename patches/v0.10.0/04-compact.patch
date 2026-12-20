@@ -1,0 +1,506 @@
+--- a/include/basalt/prefill/moe_mmq.hpp
++++ b/include/basalt/prefill/moe_mmq.hpp
+@@ -62,10 +62,11 @@
+     int64_t ld_dst = 0;
+     /// The rows MMQ sizes its tile against (it takes its smallest tile of at least this many); 0: max_rows.
+     int64_t opt_rows = 0;
+     /// Optional device array of `n` weight matrix pointers (one per expert); when set, overrides `w` + `expert_bytes`.
+     const void* const* w_ptrs = nullptr;
++    bool tight85 = false;
+ };
+ 
+ /// Optional per-expert NVFP4 FP32 scale tails {s_gate, s_up, s_down, 0} for `swiglu_clamped_quantize`.
+ struct ClampedTails {
+     const uint8_t* const* ptrs = nullptr;
+--- /dev/null
++++ b/include/tight85.hpp
+@@ -0,0 +1,39 @@
++#pragma once
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++
++namespace tight85 {
++// Only for the verified single-card Heabsy 1214 NVFP4 dimensions. File ABI never changes.
++constexpr uint64_t blocks = 3ull * 5120 * 2304 / 64;
++constexpr uint64_t raw = blocks * 36 + 16, compact = blocks * 33 + 16;
++static_assert(raw == 19906576 && compact == 18247696);
++inline bool enabled() {
++    static const char * flag = std::getenv("BASALT_TIGHT85");
++    return flag && std::strcmp(flag, "1") == 0;
++}
++template<class L> inline void layout(L& f) {
++    f.gu_row = f.up_row = 80 * 33;
++    f.up_off = f.gu_row * 2304;
++    f.down_off = f.up_off * 2;
++    f.d_row = 36 * 33;
++    f.bytes = compact;
++}
++// The four raw scales must be [a,a,b,b], both unsigned with mantissa zero.
++// All 32 bytes of codes are opaque. Preserve +/-0, row order and tensor scales.
++inline bool pack(const uint8_t* src, uint8_t* dst) {
++    for (int row = 0; row < 2 * 2304 + 5120; ++row) {
++        const int nb = row < 4608 ? 80 : 36;
++        for (int j = 0; j < nb; ++j) {
++            const auto* z = src + j * 36;
++            if (z[0] != z[1] || z[2] != z[3] || ((z[0] | z[2]) & 0x87)) return false;
++            std::memcpy(dst + j * 32, z + 4, 32);
++            dst[nb * 32 + j] = uint8_t((z[0] >> 3) | (z[2] << 1));
++        }
++        dst += nb * 33;
++        src += nb * 36;
++    }
++    std::memcpy(dst, src, 16);
++    return true;
++}
++}
+--- a/src/core/expert_tier.cpp
++++ b/src/core/expert_tier.cpp
+@@ -1,5 +1,6 @@
++#include "tight85.hpp"
+ // src/core/expert_tier.cpp - the routed-expert tiers.
+ #include "basalt/core/device_copy.hpp"
+ #include "basalt/log.hpp"
+ #include "basalt/core/expert_tier.hpp"
+ #include "basalt/kernels/cpu/exl3_cpu.hpp"
+@@ -88,10 +89,18 @@
+     int dev = 0;
+     if (cudaGetDevice(&dev) != cudaSuccess) dev = s_.gpus.cards.empty() ? 0 : s_.gpus.cards[0].device;
+     device_ = dev;
+     n_layers_ = s_.n_layers;
+     n_expert_ = s_.n_expert;
++    const bool packed85 = tight85::enabled() && s_.name == std::string("deepseek41");
++    if (packed85) {
++        for (const auto& layer : s_.layers)
++            if (layer.blob_bytes != tight85::compact || layer.gu_type != 40 || layer.d_type != 40) {
++                err="tight85: unsupported expert layout or multi-GPU"; return false;
++            }
++        if (!basalt::kernels::cpu::cpu_avx512_ok()) { err="tight85: AVX512 required"; return false; }
++    }
+     uint64_t one_each = 0, one_each_ram = 0, max_blob = 0;   // bytes of one slot in every layer, of one RAM place in every layer
+     bool any_per_expert = false;
+     uint64_t compact_ram_total = 0;
+     for (int l = 0; l < n_layers_; ++l) {
+         const ExpertTierSpec::Layer& e = s_.layers[(size_t) l];
+@@ -476,10 +485,14 @@
+         }
+         out_events_.push_back(o);
+         free_events_.push_back((int) i);
+     }
+ 
++    if (packed85) {
++        if (homes_.file || any_per_expert || !peers_.empty()) { err="tight85: full RAM tier and single GPU required"; return false; }
++        basalt::log::info("tight85","NVFP4 cache both tiers, bytes=18247696 layers=%d homes=%d ram=%d",n_layers_,homes_.main,homes_.ram);
++    }
+     // the CPU side: the file view, the per-layer formats, the pool
+     if (homes_.file > 0) {
+         std::optional<platform::MappedFile> mf = platform::MappedFile::open_ro(s_.path, &err);
+         if (!mf) return false;
+         file_ = std::move(*mf);
+@@ -506,10 +519,11 @@
+             return false;
+         f.gate_softcap = el.gate_softcap;
+         f.up_softcap = el.up_softcap;
+         f.gelu = el.gelu;
+         if (el.relu2 > 0) kernels::cpu::native_fmt_gateless(f, el.relu2);
++        if (packed85) tight85::layout(f);
+         fmt_.push_back(f);
+     }
+     // v8: a layer whose experts have types of their own gets one format per expert; a uniform model keeps this empty.
+     // Prefer per-expert specs passed on ExpertTierSpec::Layer (works in single-card and split mode), falling back to
+     // the global expert_layout() singleton when a caller loaded it instead.
+--- a/src/core/expert_tier_ram.cpp
++++ b/src/core/expert_tier_ram.cpp
+@@ -1,5 +1,6 @@
++#include "tight85.hpp"
+ // src/core/expert_tier_ram.cpp - the routed-expert tiers' RAM copies and route tables, the slot classes of a layer and
+ // the seeding of the base slots.
+ #include "basalt/core/expert_tier.hpp"
+ 
+ #include "basalt/core/device.hpp"
+@@ -162,10 +163,15 @@
+             const size_t idx = (size_t) l * n_expert_ + (size_t) e;
+             core::LoadItem it;
+             it.file = experts_file;
+             it.off = blob_off_at(l, e);
+             it.bytes = blob_bytes_at(l, e);
++            if (tight85::enabled() && s_.name == std::string("deepseek41") && it.bytes == tight85::compact) {
++                it.off = s_.range.offset + s_.layers[(size_t) l].offset + uint64_t(e)*tight85::raw;
++                it.bytes = tight85::raw;
++                it.conv = core::Conv::Tight85;
++            }
+             if (ram_idx_[idx] >= 0) {
+                 it.host = ram_ptr(l, e);
+                 plan.add(it);
+                 it.host = nullptr;
+             }
+--- a/src/core/loader.cpp
++++ b/src/core/loader.cpp
+@@ -1,5 +1,6 @@
++#include "tight85.hpp"
+ // src/core/loader.cpp - see loader.hpp.
+ #include "basalt/core/loader.hpp"
+ 
+ #include "basalt/core/load_progress.hpp"
+ #include "basalt/kernels/f16_bits.hpp"
+@@ -33,10 +34,11 @@
+     return (uint64_t) ((long double) count * (long double) x / (long double) bytes);
+ }
+ 
+ void convert(Conv conv, const uint8_t* src, uint64_t n, uint8_t* out) {
+     switch (conv) {
++        case Conv::Tight85: std::abort(); // checked in the load worker
+         case Conv::Copy: std::memcpy(out, src, (size_t) n); break;
+         case Conv::Bf16High:   // the high half of the f32 image is the bf16 encoding
+             for (uint64_t i = 0; i < n / 4; ++i) std::memcpy(out + i * 2, src + i * 4 + 2, 2);
+             break;
+         case Conv::ToF16:
+@@ -88,10 +90,11 @@
+         case Conv::ToF16: return 4;
+         case Conv::WidenF16:
+         case Conv::Bf16ToF32: return 2;
+         case Conv::Bf16ToQ8_0:
+         case Conv::Bf16ToQ4_0: return 64;
++        case Conv::Tight85: return tight85::raw;
+         default: return 1;
+     }
+ }
+ 
+ }  // namespace
+@@ -102,10 +105,11 @@
+         case Conv::ToF16: return in / 2;
+         case Conv::WidenF16:
+         case Conv::Bf16ToF32: return in * 2;
+         case Conv::Bf16ToQ8_0: return in / 64 * 34;
+         case Conv::Bf16ToQ4_0: return in / 64 * 18;
++        case Conv::Tight85: return in / tight85::raw * tight85::compact;
+         default: return in;
+     }
+ }
+ 
+ void quantize_bf16_q8_0(const uint16_t* bf16, uint64_t n, uint8_t* blocks) {
+@@ -567,11 +571,11 @@
+     for (size_t i = 0; i < items.size(); ++i)
+         if (items[i].from == nullptr && items[i].dev != nullptr) last_card_item = i;
+     size_t early_ram = 0;        // the tasks of those RAM reads, the first of host_reads
+     for (size_t i = 0; i < items.size(); ++i) {
+         // a converted range is read in smaller pieces: its staging holds the raw bytes and what they become
+-        const uint64_t step = items[i].conv == Conv::Copy ? kChunk : kChunk / 4;
++        const uint64_t step = items[i].conv == Conv::Tight85 ? tight85::raw : items[i].conv == Conv::Copy ? kChunk : kChunk / 4;
+         const bool from_file = items[i].from == nullptr;
+         if (from_file && items[i].dev != nullptr) device_bytes += items[i].bytes;
+         std::vector<Task>& tasks = !from_file ? rounds[1] : items[i].dev != nullptr ? rounds[0] : host_reads;
+         for (uint64_t off = 0; off < items[i].bytes; off += step) {
+             tasks.push_back(Task{(uint32_t) i, off, std::min<uint64_t>(step, items[i].bytes - off)});
+@@ -746,21 +750,29 @@
+                     e = it.host != nullptr ? cudaMemcpyAsync(it.host + t.off, src, (size_t) t.len, cudaMemcpyDeviceToHost, ds->stream)
+                                            : cudaMemcpyPeerAsync((uint8_t*) it.dev + t.off, it.device, src, it.from_device,
+                                                                  (size_t) t.len, ds->stream);
+                 if (e != cudaSuccess) { fail(std::string("copy from device ") + std::to_string(it.from_device) + ": " + cudaGetErrorString(e)); break; }
+             } else if (it.host != nullptr && it.from != nullptr) {   // host memory to host memory
+-                convert(it.conv, it.from + t.off, t.len, it.host + out_off);
++                if (it.conv == Conv::Tight85) {
++                        if (t.len != tight85::raw || !tight85::pack(it.from + t.off, it.host + out_off)) {
++                            fail("tight85: unsupported scales or incomplete expert at " + std::to_string(pos)); break;
++                        }
++                    } else convert(it.conv, it.from + t.off, t.len, it.host + out_off);
+             } else if (it.host != nullptr) {
+                 uint8_t* dst = it.host + out_off;
+                 const FileHandle& f = *handles[(size_t) it.file];
+                 if (it.conv == Conv::Copy && pos % kAlign == 0 && (uintptr_t) dst % kAlign == 0 && t.len % kAlign == 0) {
+                     if (!read_direct(f, dst, pos, t.len, m.buffered_bytes)) { fail("short read at file offset " + std::to_string(pos)); break; }
+                 } else {
+                     const int s = take_slot();
+                     const uint8_t* src = read_staged(f, w.slot[s].raw, pos, t.len, m.buffered_bytes);
+                     if (src == nullptr) { fail("short read at file offset " + std::to_string(pos)); break; }
+-                    convert(it.conv, src, t.len, dst);
++                    if (it.conv == Conv::Tight85) {
++                        if (t.len != tight85::raw || !tight85::pack(src, dst)) {
++                            fail("tight85: unsupported scales or incomplete expert at " + std::to_string(pos)); break;
++                        }
++                    } else convert(it.conv, src, t.len, dst);
+                 }
+             } else {
+                 DevState* ds = dev_state(it.device);
+                 if (ds == nullptr) break;
+                 const int s = take_slot();
+@@ -768,11 +780,15 @@
+                 if (src == nullptr) {
+                     src = read_staged(*handles[(size_t) it.file], w.slot[s].raw, pos, t.len, m.buffered_bytes);
+                     if (src == nullptr) { fail("short read at file offset " + std::to_string(pos)); break; }
+                 }
+                 if (it.conv != Conv::Copy) {
+-                    convert(it.conv, src, t.len, w.slot[s].out);
++                    if (it.conv == Conv::Tight85) {
++                        if (t.len != tight85::raw || !tight85::pack(src, w.slot[s].out)) {
++                            fail("tight85: unsupported scales or incomplete expert at " + std::to_string(pos)); break;
++                        }
++                    } else convert(it.conv, src, t.len, w.slot[s].out);
+                     src = w.slot[s].out;
+                 }
+                 const cudaError_t e = cudaSetDevice(it.device) != cudaSuccess
+                                           ? cudaErrorInvalidDevice
+                                           : cudaMemcpyAsync((uint8_t*) it.dev + out_off, src, (size_t) out_len,
+--- a/src/kernels/cpu/nvfp4_avx512.cpp
++++ b/src/kernels/cpu/nvfp4_avx512.cpp
+@@ -89,11 +89,11 @@
+     }
+ }
+ 
+ // R rows (each its own block pointer) against NT tokens: res[k][t].
+ template <int R, int NT>
+-inline void rows_dot(const block_nvfp4* const* w, int nb, const TokBlk* tb, float (*res)[kMaxT]) {
++inline void rows_dot(const block_nvfp4* const* w, int nb, const TokBlk* tb, float (*res)[kMaxT], bool compact) {
+     const __m512i abs_vals = _mm512_broadcast_i32x4(_mm_loadu_si128((const __m128i*) kabs_fp4));
+     const __m256i m4b = _mm256_set1_epi8(0x0f);
+     const __m512i eight = _mm512_set1_epi8(8);
+     const __m512i lane = _mm512_setr_epi32(0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3);
+     const __m512i zero = _mm512_setzero_si512();
+@@ -102,11 +102,21 @@
+         for (int t = 0; t < NT; ++t) acc[k][t] = _mm512_setzero_ps();
+     for (int ib = 0; ib < nb; ++ib) {
+         __m512i aw[R];
+         __mmask64 sm[R];
+         __m512 ws[R];
+-        for (int k = 0; k < R; ++k) decode(w[k] + ib, abs_vals, m4b, eight, lane, aw[k], sm[k], ws[k]);
++        for (int k = 0; k < R; ++k) {
++            if (compact) {
++                const auto* row = (const uint8_t*) w[k];
++                unsigned code = row[nb*32 + ib];
++                uint32_t exp = (code & 15)*0x0808u + (code >> 4)*0x08080000u;
++                block_nvfp4 block;
++                __builtin_memcpy(block.d, &exp, 4);
++                __builtin_memcpy(block.qs, row+ib*32, 32);
++                decode(&block, abs_vals, m4b, eight, lane, aw[k], sm[k], ws[k]);
++            } else decode(w[k] + ib, abs_vals, m4b, eight, lane, aw[k], sm[k], ws[k]);
++        }
+         const TokBlk* tk = tb + (size_t) ib * NT;
+         for (int t = 0; t < NT; ++t) {
+             const __m512i a = _mm512_load_si512(&tk[t].a);
+             const __m512 d = _mm512_load_ps(&tk[t].d);
+             for (int k = 0; k < R; ++k) {
+@@ -130,11 +140,11 @@
+     prep_tokens<NT>(y, nb, tb);
+     float res[2][kMaxT];
+     for (int r = r0; r < r1; ++r) {
+         const block_nvfp4* w[2] = {(const block_nvfp4*) (blob + (size_t) r * gu_row),
+                                    (const block_nvfp4*) (blob + up_off + (size_t) r * gu_row)};
+-        rows_dot<2, NT>(w, nb, tb, res);
++        rows_dot<2, NT>(w, nb, tb, res, gu_row == size_t(nb)*33);
+         for (int t = 0; t < NT; ++t) {
+             ff[t][r] = swiglu(glu, res[0][t] * sg, res[1][t] * su);
+         }
+     }
+ }
+@@ -150,19 +160,19 @@
+     float res[2][kMaxT];
+     int r = r0;
+     for (; r + 2 <= r1; r += 2) {
+         const block_nvfp4* w[2] = {(const block_nvfp4*) (w0 + (size_t) r * row_bytes),
+                                    (const block_nvfp4*) (w0 + (size_t) (r + 1) * row_bytes)};
+-        rows_dot<2, NT>(w, nb, tb, res);
++        rows_dot<2, NT>(w, nb, tb, res, row_bytes == size_t(nb)*33);
+         for (int t = 0; t < NT; ++t) {
+             out[t][r] = res[0][t] * sd;
+             out[t][r + 1] = res[1][t] * sd;
+         }
+     }
+     if (r < r1) {
+         const block_nvfp4* w[1] = {(const block_nvfp4*) (w0 + (size_t) r * row_bytes)};
+-        rows_dot<1, NT>(w, nb, tb, res);
++        rows_dot<1, NT>(w, nb, tb, res, row_bytes == size_t(nb)*33);
+         for (int t = 0; t < NT; ++t) out[t][r] = res[0][t] * sd;
+     }
+ }
+ 
+ }  // namespace
+--- a/src/kernels/cuda/iq_kernels.cu
++++ b/src/kernels/cuda/iq_kernels.cu
+@@ -1,5 +1,6 @@
++#include "tight85.hpp"
+ // src/kernels/cuda/iq_kernels.cu - see include/basalt/kernels/iq_kernels.hpp.
+ //
+ // The dot products (vec_dot_*_q8_1), the dequantizers and the q8_1 quantizer are transcribed from llama.cpp
+ // (ggml/src/ggml-cuda/vecdotq.cuh, dequantize.cuh, quantize.cu at llama.cpp commit
+ // 3cf03257f219afbe7334045ff7c6a06ac68c627d; MIT, Copyright (c) 2023-2026 The ggml authors, see
+@@ -474,12 +475,13 @@
+     float* up = (float*) ((uint8_t*) scratch + fa);
+     float* h = (float*) ((uint8_t*) scratch + 2 * fa);
+     block_q8_1* hq = (block_q8_1*) ((uint8_t*) scratch + 3 * fa);
+     const auto* X = (const block_q8_1*) x_q8_1;
+     const bool v1 = g_grouped_v1;
++    const bool packed85 = L.gu_type==40 && L.bytes==tight85::compact && L.gu_row==2640;
+     const bool sm90 = sm90_usable((const void*) native_gu_stream_kernel<40, 2>);
+-    const bool chain = sm90 && g_gu2 >= 2 && !v1 && !g_old_kernels && t_dependents;   // SwiGLU and down as dependents (sm_90+)
++    const bool chain = !packed85 && sm90 && g_gu2 >= 2 && !v1 && !g_old_kernels && t_dependents;   // SwiGLU and down as dependents (sm_90+)
+     // Small group envelopes favor the cache-resident legacy MXFP4 path. Bound the decision by the host plan's
+     // capacities, including entry capacity so padded small plans with few entries still fall back.
+     const bool mxfp4_cpasync = cap_groups >= 2 && cap_entries >= 8 &&
+                               (cap_groups >= 4 || cap_entries >= 4 * cap_groups);
+     int64_t gy = (v1 || grid_groups <= 0 || grid_groups > cap_groups) ? cap_groups : grid_groups;
+@@ -497,11 +499,13 @@
+     if (g_exp_phase != 2) {
+     if (ACT == Act::Relu2 && (L.up_type != L.gu_type || L.n_ff % 64 != 0)) {
+         basalt::log::error("basalt", "native_expert_grouped: a gateless expert needs one type and n_ff %% 64 == 0");
+         std::exit(1);
+     }
+-    if (L.up_type != L.gu_type) {   // a mixed layer: the gu2 rows only
++    if (packed85) {
++        native_gu_multi_kernel<84,false,320><<<ggu,256,0,s>>>(grp_ptr,grp_start,n_groups,ent_tok,X,L,gate,up);
++    } else if (L.up_type != L.gu_type) {   // a mixed layer: the gu2 rows only
+         if (v1 || !g_gu2 || g_old_kernels || !gu2_usable(L)) {
+             basalt::log::error("basalt", "native_expert_grouped: gate %d / up %d rows need the default kernels",
+                                L.gu_type, L.up_type);
+             std::exit(1);
+         }
+@@ -577,11 +581,13 @@
+     }
+     if (g_exp_phase == 1) return;
+     const int d_rows = (!g_old_kernels && L.n_ff == 640) ? (kDown40Type(L.d_type) ? 32 : (L.d_type == 42 ? 16 : 8)) : 8;
+     const dim3 gd((unsigned) ((L.n_embd + d_rows - 1) / d_rows), (unsigned) gy);
+     // The streamed NVFP4 down kernel uses a different reduction order. Mixed experts keep the per-entry order.
+-    if (sm90 && !v1 && !g_old_kernels && L.d_type == GGML_TYPE_NVFP4 && L.gu_type == L.d_type &&
++    if (packed85) {
++        native_down_multi_kernel<85,false,144><<<gd,256,0,s>>>(grp_ptr,grp_start,n_groups,ent_dst,hq,L,out);
++    } else if (sm90 && !v1 && !g_old_kernels && L.d_type == GGML_TYPE_NVFP4 && L.gu_type == L.d_type &&
+         cap_groups <= kNvMaxGroups && L.n_ff == 1152 && L.n_embd % 32 == 0) {
+         down_stream<40>(cap_entries, s, chain, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);   // every row count: its bits
+     } else if (sm90 && !v1 && !g_old_kernels && L.d_type == 46 && cap_groups <= kNvMaxGroups && L.n_ff == 1152 && L.n_embd % 16 == 0) {
+         down_stream<46>(cap_entries, s, chain, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);   // every row count: its bits
+     } else switch (L.d_type) {
+--- a/src/kernels/cuda/iq_kernels_formats.cuh
++++ b/src/kernels/cuda/iq_kernels_formats.cuh
+@@ -77,16 +77,16 @@
+ }
+ // The output scale of an expert's matrix m (0 gate, 1 up, 2 down): NVFP4's tail, 1 for the other formats.  The
+ // decode-once kernels apply it as the per-entry ones do, one multiply of each finished dot, so the bits match.
+ template<int T>
+ __device__ __forceinline__ float expert_out_scale(unsigned long long blob, const NativeExpertLayout& L, int m) {
+-    if constexpr (T == 40) return nvfp4_tail((const void*) blob, L)[m];
++    if constexpr (T == 40 || T == 84 || T == 85) return nvfp4_tail((const void*) blob, L)[m];
+     else return 1.0f;
+ }
+ template<int T, int NC>
+ __device__ __forceinline__ void tail_scale(float (&s)[NC], float sc) {
+-    if constexpr (T == 40) {
++    if constexpr (T == 40 || T == 84 || T == 85) {
+ #pragma unroll
+         for (int c = 0; c < NC; ++c) s[c] *= sc;
+     }
+ }
+ 
+@@ -783,11 +783,30 @@
+         }
+         return __low2float(y->ds) * r.d4 * (float) sumi;
+     }
+ };
+ 
+-template<> inline constexpr bool kSplit<46> = true;
++
++    // 84,85 are private template identifiers, never file format codes.
++    template<> struct Fmt<84>:Fmt<40> {};
++    template<> struct Fmt<85>:Fmt<40> {};
++    template<int nb> struct Tight:Split<40> {
++      template<bool STAGE_GRID=false>
++      __device__ static W load(const void* ptr,int block,int s,const uint32_t* =nullptr) {
++         const auto* w=(const unsigned char*)ptr;
++         W z;
++         #pragma unroll
++         for(int i=0;i<2;++i) z.v[i]=get_int_from_table_16(get_int_b4(w+32*block,2*s+i),kvalues_fp4);
++         z.d4=nvfp4_scale_dev(((w[32*nb+block]>>(4*(s>>1)))&15)<<3);
++         return z;
++      }
++    };
++    template<> struct Split<84>:Tight<80> {};
++    template<> struct Split<85>:Tight<36> {};
++    template<> inline constexpr bool kSplit<84> = true;
++    template<> inline constexpr bool kSplit<85> = true;
++    template<> inline constexpr bool kSplit<46> = true;
+ template<> struct Split<46> {   // MXFP8: decode 8 E4M3 codes to fp32 once; apply matches vec_dot_mxfp8_q8_1 bit-for-bit
+     struct W { float2 w[4]; float d; };
+     template<bool STAGE_GRID = false>
+     __device__ static W load(const void* __restrict__ vbq, int kbx, int iqs, const uint32_t* __restrict__ = nullptr) {
+         const block_mxfp8* b = (const block_mxfp8*) vbq + kbx;
+--- a/src/prefill/mmq/mmq.cuh
++++ b/src/prefill/mmq/mmq.cuh
+@@ -542,11 +542,11 @@
+ 
+         const int tile_x_max_i = nrows_x  - it*I - 1;
+         const int tile_y_max_j = col_diff - jt*J - 1;
+ 
+         const char * xp = x;
+-        int offset_x = it*I*stride_row_x;
++        int offset_x = it*I*(stride_row_x < 0 ? -stride_row_x : stride_row_x);
+         if constexpr (has_x_ptrs) {
+             xp = mmq_load_x_ptr(x, fastdiv(zt, channel_ratio));
+         } else {
+             offset_x += fastdiv(wt, sample_ratio)*stride_sample_x + fastdiv(zt, channel_ratio)*stride_channel_x;
+         }
+@@ -660,11 +660,11 @@
+ 
+         const int tile_x_max_i = nrows_x  - it*I - 1;
+         const int tile_y_max_j = col_diff - jt*J - 1;
+ 
+         const char * xp = x;
+-        int offset_x = it*I*stride_row_x;
++        int offset_x = it*I*(stride_row_x < 0 ? -stride_row_x : stride_row_x);
+         if constexpr (has_x_ptrs) {
+             xp = mmq_load_x_ptr(x, fastdiv(zt, channel_ratio));
+         } else {
+             offset_x += fastdiv(wt, sample_ratio)*stride_sample_x + fastdiv(zt, channel_ratio)*stride_channel_x;
+         }
+--- a/src/prefill/mmq/mmq_load_tiles.cuh
++++ b/src/prefill/mmq/mmq_load_tiles.cuh
+@@ -665,21 +665,32 @@
+ 
+         if (fallback) {
+             i = min(i, i_max);
+         }
+ 
+-        const block_nvfp4 * bxi = (const block_nvfp4 *) x + kbx0 + i*stride + kbx;
+-
+-        const int2 v0 = get_int_from_table_16(get_int_b4(bxi->qs, 2*sb + 0), kvalues_fp4);
+-        const int2 v1 = get_int_from_table_16(get_int_b4(bxi->qs, 2*sb + 1), kvalues_fp4);
++        const uint8_t* qs85;
++        unsigned d85;
++        if (stride < 0) { // NVFP4 33B, negative logical block stride tags the row layout.
++            const int nb = -stride;
++            const int col0 = nb==80 ? kbx0 % 80 : kbx0 % 36;
++            const auto* row = (const uint8_t*) x + (kbx0-col0 + i*nb)*33;
++            qs85 = row + (col0+kbx)*32;
++            d85 = ((row[32*nb+col0+kbx] >> (4*(sb>>1))) & 15u) << 3;
++        } else {
++            const block_nvfp4* bxi = (const block_nvfp4*) x + kbx0 + i*stride + kbx;
++            qs85 = bxi->qs;
++            d85 = bxi->d[sb];
++        }
++        const int2 v0 = get_int_from_table_16(get_int_b4(qs85, 2*sb + 0), kvalues_fp4);
++        const int2 v1 = get_int_from_table_16(get_int_b4(qs85, 2*sb + 1), kvalues_fp4);
+         const int k0 = 4*txi;
+ 
+         x_qs[i*sram_stride + k0 + 0] = v0.x;
+         x_qs[i*sram_stride + k0 + 1] = v1.x;
+         x_qs[i*sram_stride + k0 + 2] = v0.y;
+         x_qs[i*sram_stride + k0 + 3] = v1.y;
+-        x_df[i*sram_stride + txi]    = ggml_cuda_mmq_nvfp4_scale(bxi->d[sb]);
++        x_df[i*sram_stride + txi]    = ggml_cuda_mmq_nvfp4_scale(d85);
+     }
+ }
+ 
+ template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q5_0(
+         const char * __restrict__ x, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
+--- a/src/prefill/moe_mmq.cu
++++ b/src/prefill/moe_mmq.cu
+@@ -326,11 +326,11 @@
+     const ggml_type t = (ggml_type) p.type;
+     const int64_t qk = ggml_blck_size(t), bpr = p.w_cols / qk;
+     // the grid always covers max_rows; opt_rows only picks the tile width
+     const int64_t opt = p.opt_rows > 0 && p.opt_rows < p.max_rows ? p.opt_rows : p.max_rows;
+     const mmq_args a = {(const char*) p.w, t, (const int*) p.xq, p.ids, p.bounds, p.dst,
+-                        p.w_cols, p.w_rows, p.total_rows, bpr, p.total_rows, p.ld_dst,
++                        p.w_cols, p.w_rows, p.total_rows, (t==GGML_TYPE_NVFP4 && p.tight85 ? -bpr : bpr), p.total_rows, p.ld_dst,
+                         p.n, p.n, (int64_t) (p.expert_bytes / ggml_type_size(t)), 0, 0,
+                         1, 1, 0, 0, 0,
+                         p.max_rows, opt, (const char* const*) p.w_ptrs};
+     auto& ctx = *(ggml_backend_cuda_context*) ctx_;
+     const cudaStream_t s = (cudaStream_t) stream;

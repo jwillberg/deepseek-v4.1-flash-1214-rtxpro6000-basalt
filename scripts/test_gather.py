@@ -1,6 +1,6 @@
 """Optional CUDA check for the exact gather code from the prepared Basalt source.
 
-Run after scripts/sources.sh on a build host with nvcc and a free SM120 GPU.
+Run after scripts/runtime-source.sh on a build host with nvcc and a free SM120 GPU.
 Set CUDA_VISIBLE_DEVICES to select the card.
 """
 import argparse
@@ -63,7 +63,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emit", type=Path, help="write standalone CUDA source without compiling")
     args = parser.parse_args()
-    tree = Path(Path(".build/r11-compact-source").read_text().strip())
+    tree = Path(Path(".build/runtime-source").read_text().strip())
     code = fixture((tree / "src/models/deepseek41/prefill_ffn.cu").read_text())
     if args.emit:
         args.emit.write_text(code)

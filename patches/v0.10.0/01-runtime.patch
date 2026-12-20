@@ -1,0 +1,662 @@
+--- a/include/basalt/core/conversation_cache.hpp
++++ b/include/basalt/core/conversation_cache.hpp
+@@ -271,10 +271,17 @@
+     /// The turn end where the chain's latest run of exact continuations began (a request that resumed from a
+     /// checkpoint, or read from the start): a template that keeps a turn's reasoning while tool calls go on and drops
+     /// it once the next user message comes renders that next turn's history the same only up to here.  A slot keeps it
+     /// beside its root and latest turn ends.  Not stored by the disk tier.
+     bool anchor = false;
++    // In-memory metadata. Partial snapshots never enter a disk-enabled session.
++    int prefix_rows = 0;
++    bool usable_at(int64_t stop) const {
++        return prefix_rows == 0 || (prefix_rows > 0 && stop >= prefix_rows &&
++               ids.size() <= (size_t) (stop - prefix_rows));
++    }
++
+     // Ordinary layer-split checkpoints retain each device's running state.
+     // Whole-session parking is currently single-GPU and rejects these parts.
+     std::vector<ConversationCheckpoint> stage_parts;
+ 
+     size_t bytes() const {
+@@ -608,19 +615,27 @@
+         return enabled() && held <= budget_ && incoming <= budget_ - held &&
+                entries_.size() - slot_count_ < slots_ && prefault_bytes() <= budget_ - held - incoming &&
+                accounted_bytes() <= budget_ - held - incoming - prefault_bytes();
+     }
+ 
++    template<class F> void visit_ram_prefixes(F inspect) const {
++        for (const auto& entry : entries_) {
++            inspect(entry.live.ids);
++            for (const auto& c : entry.checkpoints) inspect(c.ids);
++        }
++    }
++
+     template<class Token>
+-    Match best(const std::vector<Token>& prompt, const std::vector<ConversationImageKey>& images, bool cvec) const {
++    Match best(const std::vector<Token>& prompt, const std::vector<ConversationImageKey>& images, bool cvec, int64_t prefix_stop = 0) const {
+         Match best;
+         // Ties prefer the most recently parked branch. The caller prefers its
+         // already-active state when that offers the same prefix length.
+         for (size_t i = entries_.size(); i-- > 0;) {
+             const auto& e = entries_[i];
+             if (e.cvec != cvec) continue;
+             auto consider = [&](const ConversationCheckpoint& c, bool live) {
++                if (!c.usable_at(prefix_stop)) return;
+                 const int64_t n = conversation_prefix(c, prompt, images);
+                 if (n > best.tokens) best = {i, n, live};
+             };
+             consider(e.live, true);
+             for (const auto& c : e.checkpoints) consider(c, false);
+--- a/include/basalt/core/loader.hpp
++++ b/include/basalt/core/loader.hpp
+@@ -31,11 +31,12 @@
+     Bf16High,    ///< f32 -> its high 16 bits (the bf16 encoding)
+     ToF16,       ///< f32 -> fp16, round to nearest even
+     WidenF16,    ///< fp16 -> f32, exact
+     Bf16ToF32,   ///< bf16 -> f32, exact
+     Bf16ToQ8_0,  ///< bf16 -> ggml's block_q8_0 (34 bytes per 32 elements), rounded as quantize_bf16_q8_0
+-    Bf16ToQ4_0,  ///< bf16 -> ggml's block_q4_0 (18 bytes per 32 elements), rounded as quantize_bf16_q4_0
++    Tight85 = 85,
++    Bf16ToQ4_0 = 6,  ///< bf16 -> ggml's block_q4_0 (18 bytes per 32 elements), rounded as quantize_bf16_q4_0
+ };
+ 
+ /// The bytes a converted range of `in` file bytes takes at its destination.
+ uint64_t conv_out_bytes(Conv conv, uint64_t in);
+ 
+--- a/include/basalt/model/adapter.hpp
++++ b/include/basalt/model/adapter.hpp
+@@ -200,10 +200,17 @@
+     /// prefill_chunk makes its card current itself and shares no scratch with decode windows; 0: reads stay exclusive.
+     virtual int prefill_window_rows() const { return 0; }
+     /// Chunk grid of a batch admission while no other slot is actively decoding (still bounded for BYIELD). Defaults to
+     /// prefill_window_rows(); streaming-MoE models can return a wider chunk here so solo reads on slots >= 1 do not
+     /// stream their RAM expert tier twice as often.
++    // A nonzero value enables RAM-only prefix snapshots with missing trailing windows.
++    // They are only eligible before a guaranteed uninterrupted text continuation.
++    virtual int prefix_warmup() const { return 0; }
++    virtual Result prefix_state(int64_t, core::RunningState&) {
++        return {Status::NotImplemented, "no prefix snapshots"};
++    }
++    virtual void prefix_mounted(int64_t) {}
+     virtual int prefill_alone_rows() const { return prefill_window_rows(); }
+     /// The fewest rows a chunk of that grid holds; a shorter first or last one is read with its neighbor (a model whose
+     /// prompt path computes a short chunk in another precision). 0: the first and last chunks are what the grid leaves.
+     virtual int prefill_alone_min_rows() const { return 0; }
+     /// The fewest rows of such a chunk that read beside the windows; a shorter chunk is read on the serving thread between
+--- a/src/program/serve/prompt_handles.cpp
++++ b/src/program/serve/prompt_handles.cpp
+@@ -1,5 +1,9 @@
++#include "session_runtime.hpp"
++#include "basalt/group61.hpp"
++#include "prompt_parts.hpp"
++#include <sstream>
+ // src/program/serve/prompt_handles.cpp - prompts held by handle, and what the idle slots hold of them (the slots).
+ #include "prefix_anchor.hpp"
+ #include "state.hpp"
+ 
+ namespace basalt::program::serve {
+@@ -33,11 +37,14 @@
+                 match = cl;
+         }
+         out[b].match = match;
+         out[b].turn = !media && match > 0 && match < out[b].held &&
+                       (basalt::core::conversation_keeps_latest_turn(cks, match) ||
+-                       basalt::core::conversation_keeps_anchor(cks, match));
++                       basalt::core::conversation_keeps_anchor(cks, match) ||
++                       std::any_of(cks.begin(), cks.end(), [&](const ConvCheckpoint& c) {
++                           return c.source == ConvCheckpoint::kPeriodic && (int64_t)c.ids.size() == match;
++                       }));
+     }
+     return out;
+ }
+ 
+ uint64_t Runtime::hold_prompt(HeldPrompt&& p) {
+@@ -68,10 +75,11 @@
+     const uint64_t handle = hold_prompt(std::move(p));
+     std::printf("PROMPT %llu %zu\n", (unsigned long long) handle, n);
+     std::fflush(stdout);
+ }
+ 
++#include "basalt/admit61.inc"
+ void Runtime::prompt_command(const std::string& cmd) {
+     const uint64_t handle = std::strtoull(cmd.c_str() + 6, nullptr, 10);
+     if (cmd.rfind("PFREE ", 0) == 0) {
+         std::lock_guard<std::mutex> lk(gent_mu);
+         prompts.erase(handle);
+@@ -86,14 +94,15 @@
+             std::fflush(stdout);
+             return;
+         }
+         p = it->second;
+     }
++    std::string info61;admit61(*this,handle,cmd,info61);
+     std::string reply = "PMATCH " + std::to_string((unsigned long long) handle);
+     for (const SlotMeet& m : slot_meets(p.ids, p.media))
+         reply += " " + std::to_string((long long) m.match) + ":" + std::to_string((long long) m.held) +
+                  (m.turn ? ":turn" : "");
+-    std::printf("%s\n", reply.c_str());
++    std::printf("%s\n", (reply+info61).c_str());
+     std::fflush(stdout);
+ }
+ 
+ }  // namespace basalt::program::serve
+--- a/src/program/serve/prompt_parts.hpp
++++ b/src/program/serve/prompt_parts.hpp
+@@ -152,11 +152,11 @@
+ /// stay in `checks`, in their order. Optional media boundaries share the existing pool budget.
+ /// Moved, not copied: a checkpoint is the model's whole running state, and the
+ /// admission waits for its copy.
+ template <class Checkpoint, class IdsEqual>
+ void select_slot_checkpoints(std::vector<Checkpoint>& checks, const std::vector<int32_t>& live, IdsEqual ids_equal,
+-                             std::vector<Checkpoint>& out, int64_t media_a = -1, int64_t media_b = -1) {
++                             std::vector<Checkpoint>& out, int64_t media_a = -1, int64_t media_b = -1, size_t extra = 0) {
+     std::vector<size_t> on;   // the checkpoints on live's path
+     for (size_t i = 0; i < checks.size(); ++i) {
+         const Checkpoint& c = checks[i];
+         if (!c.ids.empty() && c.ids.size() <= live.size() && ids_equal(c.ids.data(), c.ids.size(), live.data()))
+             on.push_back(i);
+@@ -164,11 +164,11 @@
+     if (on.empty()) return;
+     std::stable_sort(on.begin(), on.end(),
+                      [&](size_t a, size_t b) { return checks[a].ids.size() < checks[b].ids.size(); });
+     // the root and the longest ones; with an anchor past the root, one more
+     const bool anchored = std::any_of(on.begin() + 1, on.end(), [&](size_t i) { return checks[i].anchor; });
+-    const size_t most = basalt::program::conv_cache::kSlotCheckpoints + (anchored ? 1 : 0);
++    const size_t most = basalt::program::conv_cache::kSlotCheckpoints + (anchored ? 1 : 0) + extra;
+     std::vector<size_t> keep{on.front()};
+     for (size_t k = on.size() > most ? on.size() - (most - 1) : 1; k < on.size(); ++k) keep.push_back(on[k]);
+     // Optional media anchors share the existing checkpoint pool; pressure may evict them as usual.
+     for (const size_t i : on)
+         if (((int64_t) checks[i].ids.size() == media_a || (int64_t) checks[i].ids.size() == media_b) &&
+@@ -196,21 +196,24 @@
+ 
+ /// The longest start of the prompt past `floor` tokens that a slot other than `own` holds with the request's control
+ /// vector `cvec`: a checkpoint of a slot that decodes or keeps its conversation (the cells below a checkpoint never
+ /// change), or with `live_ends` an idle slot's whole conversation. `eligible(slot, ids, imgs)` checks the prompt match
+ /// and whether the source can be copied. The first eligible slot wins a tie.
+-template <class Slot, class Eligible>
+-auto slot_start(const std::vector<Slot>& slots, int own, bool cvec, int64_t floor, bool live_ends, Eligible eligible) {
++struct AnyCheckpoint {
++    template<class T> bool operator()(const T&) const { return true; }
++};
++template <class Slot, class Eligible, class Usable = AnyCheckpoint>
++auto slot_start(const std::vector<Slot>& slots, int own, bool cvec, int64_t floor, bool live_ends, Eligible eligible, Usable usable = {}) {
+     using Checkpoint = typename std::decay_t<decltype(std::declval<const Slot&>().checks)>::value_type;
+     SlotStart<Checkpoint> best;
+     for (int b = 0; b < (int) slots.size(); ++b) {
+         const Slot& sl = slots[(size_t) b];
+         if (b == own || (!sl.active && !sl.cached) || sl.cvec != cvec) continue;
+         if (live_ends && !sl.active && (int64_t) sl.ids.size() > std::max(floor, best.tokens) && eligible(b, sl.ids, sl.imgs))
+             best = {b, (int64_t) sl.ids.size(), nullptr, &sl.checks};
+         for (const Checkpoint& c : sl.checks)
+-            if ((int64_t) c.ids.size() > std::max(floor, best.tokens) && eligible(b, c.ids, c.imgs))
++            if ((int64_t) c.ids.size() > std::max(floor, best.tokens) && usable(c) && eligible(b, c.ids, c.imgs))
+                 best = {b, (int64_t) c.ids.size(), &c, &sl.checks};
+     }
+     return best;
+ }
+ 
+@@ -239,16 +242,16 @@
+     return best;
+ }
+ 
+ /// `best`, or the longest checkpoint of `checks` past it and `floor` as slot `slot`'s, with `checks` as its chain (the
+ /// solo chain is slot 0's conversation, kept apart from slot 0's own chain).
+-template <class Checkpoint, class Eligible>
++template <class Checkpoint, class Eligible, class Usable = AnyCheckpoint>
+ SlotStart<Checkpoint> chain_or_slot(SlotStart<Checkpoint> best, int slot, const std::vector<Checkpoint>& checks,
+-                                    int64_t floor, Eligible eligible) {
+-    const auto starts = [&](const auto& ids, const auto& imgs) { return eligible(slot, ids, imgs); };
+-    if (const Checkpoint* c = chain_start(checks, std::max(floor, best.tokens), starts))
+-        best = {slot, (int64_t) c->ids.size(), c, &checks};
++                                    int64_t floor, Eligible eligible, Usable usable = {}) {
++    for (const Checkpoint& c : checks)
++        if ((int64_t)c.ids.size() > std::max(floor, best.tokens) && usable(c) && eligible(slot, c.ids, c.imgs))
++            best = {slot, (int64_t)c.ids.size(), &c, &checks};
+     return best;
+ }
+ 
+ /// Moves an idle slot's checkpoints back into the solo chain without duplicating checkpoints already held there, and
+ /// keeps the chain shortest first, as conv_cache.hpp has it: the evictors pin a chain's first checkpoint as its root.
+--- a/src/program/serve/prompt_window.hpp
++++ b/src/program/serve/prompt_window.hpp
+@@ -90,10 +90,18 @@
+         if (!next()) return false;
+     } while (Clock::now() - start < budget);
+     return true;
+ }
+ 
++/// Combine two full, aligned text windows while another slot decodes. Keep the
++/// original grid for short tails, checkpoints in the middle and resumed reads.
++inline int concurrent_text_window(int base, int alone, bool running, bool plain, bool fresh,
++                                  bool turn_or_checkpoint, int64_t at, int64_t remaining) {
++    return running && plain && fresh && turn_or_checkpoint && base == 8192 && alone == 32768 &&
++           at % 16384 == 0 && remaining >= 16384 ? 16384 : base;
++}
++
+ /// Chunk grid boundary and optional next-chunk lookahead span for a gridded text read in [at, text_end).
+ struct PromptGridSlice {
+     int grid = 0;
+     int64_t end = 0;
+     bool beside = false;
+--- a/src/program/serve/request.hpp
++++ b/src/program/serve/request.hpp
+@@ -150,19 +150,21 @@
+     char read_txt[64]{};
+     /// DONE's tier fields.
+     struct DoneCounts { int64_t hits = 0, lookups = 0, ram_blobs = 0, file_blobs = 0; double file_mb = 0; int64_t offloaded = 0; };
+     int64_t yielded_at{};
+     int yielded_slot{};
++    int64_t prefix_stop() const;
++    int64_t periodic_at{-1};
+     int64_t turn_at{};
+     /// The turn checkpoint at `turn_at` becomes the chain's anchor (ConversationCheckpoint::anchor): this request did
+     /// not continue the conversation it found token for token (it resumed from a checkpoint, or read from the start).
+     bool turn_anchor{};
+     int64_t root_at{};
+     int64_t media_at{};
+     int64_t media_prefix_at{};
+     /// Whether the read stops at `to` with a conversation checkpoint: the root, either edge of the last picture, the turn.
+-    bool part_checkpoint(int64_t to) const { return to == turn_at || to == root_at || to == media_at || to == media_prefix_at; }
++    bool part_checkpoint(int64_t to) const { return to == periodic_at || to == turn_at || to == root_at || to == media_at || to == media_prefix_at; }
+     int64_t at{};
+     int64_t fold_p0{};
+     /// A batch admission's short prompt part that its slot reads in the batch windows (BSlot::pend): its first position,
+     /// or -1 (read here)
+     int64_t defer_read{-1};
+--- a/src/program/serve/request_finish.cpp
++++ b/src/program/serve/request_finish.cpp
+@@ -58,11 +58,14 @@
+     }
+     runtime_.ckd_finish();
+     // A stopped read still owns the cells before its completed checkpoints. Rewind its running state before its
+     // slot keeps them, rather than holding those checkpoints with an invalid live conversation (which no park moves out).
+     if (cancelled && yielded_at < 0 && runtime_.o.prompt_cache > 0) {
+-        if (const ConvCheckpoint* c = stopped_prompt_checkpoint(runtime_.checks)) {
++        const ConvCheckpoint* c = nullptr;
++        for (const auto& k : runtime_.checks)
++            if (!k.prefix_rows && !k.ids.empty() && (!c || k.ids.size() > c->ids.size())) c = &k;
++        if (c) {
+             if (!checkpoint_mount(*c)) {
+                 basalt::log::warn("basalt serve", "restoring a stopped prompt checkpoint failed (%s); the slot's prefix is dropped",
+                                   runtime_.err.c_str());
+                 runtime_.err.clear();
+                 runtime_.live.clear();
+@@ -205,11 +208,12 @@
+             select_slot_checkpoints(runtime_.checks, runtime_.live,
+                                     [](const int32_t* a, size_t n_ids, const int32_t* b) {
+                                         return basalt::core::conversation_ids_equal(a, n_ids, b);
+                                     },
+                                     sl.checks, runtime_.req_imgs.size() > 1 ? runtime_.req_imgs.back().start : -1,
+-                                    media_end_boundary(runtime_.req_imgs, ids, runtime_.o.image_pad_id, runtime_.o.video_pad_id));
++                                    media_end_boundary(runtime_.req_imgs, ids, runtime_.o.image_pad_id, runtime_.o.video_pad_id),
++                                    std::min<size_t>(4, std::count_if(runtime_.checks.begin(), runtime_.checks.end(), [](const ConvCheckpoint& c) { return c.source == ConvCheckpoint::kPeriodic; })));
+             basalt::log::info("basalt batch", "slot %d takes %lld tokens (copied in %.1f ms)", runtime_.admit_slot,
+                          (long long) runtime_.live.size(), std::chrono::duration<double, std::milli>(Clock::now() - tc0).count());
+         }
+         if (!cont) {   // the request ends here, not in the batch: its summary now (slot_b == admit_slot for an admitted request)
+             if (const std::string sum = runtime_.gaps.take_request_summary(runtime_.admit_slot); !sum.empty()) basalt::log::raw_text(sum);
+--- a/src/program/serve/request_prefill.cpp
++++ b/src/program/serve/request_prefill.cpp
+@@ -96,10 +96,24 @@
+     fold_p0 = n - 1;
+     defer_read = -1;
+     prompt_parts_begin();
+     for (const int64_t to : {root_at, media_prefix_at, media_at, turn_at, n - 1}) {
+         if (to <= at) continue;
++        // Stop only at complete session states. A partial chunk may omit sliding-window layers.
++        if (to == turn_at && turn_checkpoint_at_last_token() && turn_end == n &&
++            runtime_.req_imgs.empty() && runtime_.o.prompt_cache >= 4) {
++            // One tail checkpoint only on long reads. A full grid would stream the cold experts
++            // again on every stop. Leave 3072..7167 tokens for edits at the end of the history.
++            constexpr int64_t grid = 4096;
++            if (to - at >= 32768) {
++                periodic_at = ((to - 3072) / grid) * grid;
++                const Flow step = read_to(periodic_at);
++                periodic_at = -1;
++                if (step == Flow::quit) break;
++                if (step != Flow::proceed) return step;
++            }
++        }
+         const bool time_media = first_token_timing && !runtime_.req_imgs.empty();
+         const auto start = time_media ? Clock::now() : Clock::time_point{};
+         const int64_t begin = at;
+         const Flow flow = read_to(to);
+         if (time_media && flow == Flow::proceed && at > begin) {
+--- a/src/program/serve/request_restore.cpp
++++ b/src/program/serve/request_restore.cpp
+@@ -2,10 +2,20 @@
+ #include "prefix_anchor.hpp"
+ #include "prompt_parts.hpp"
+ #include "request.hpp"
+ 
+ namespace basalt::program::serve {
++
++int64_t Request::prefix_stop() const {
++    if (n <= 1 || !turn_checkpoint_at_last_token() || req_reply > 0 || ppl != nullptr ||
++        !runtime_.req_imgs.empty() || runtime_.disk.enabled() || runtime_.o.tail_role_token >= 0 ||
++        runtime_.o.prompt_cache < 4) return 0;
++    const auto stop = turn_boundary(ids, n, 0, runtime_.o.turn_token, runtime_.o.reply_role_token, true);
++    // A restored prefix suppresses root_at. An additional periodic stop, if present,
++    // is at least 32768 - 7167 rows ahead of the restored position.
++    return stop == n - 1 ? stop : 0;
++}
+ 
+ // ---- where this request starts reading: the live session, or a checkpoint, whose tokens and pictures are
+ // exactly the start of this prompt - at most n - 1 of them, the last token is always the first window
+ bool Request::starts_with(const std::vector<int32_t>& pre, const std::vector<ImgKey>& pre_imgs) {
+     const int64_t L = (int64_t) pre.size();
+@@ -144,10 +154,11 @@
+             runtime_.live_imgs = sb.imgs;
+             runtime_.live_ok = runtime_.o.prompt_cache > 0;
+             runtime_.checks = std::move(sb.checks);
+             if (!slot_draft_in(slot_b)) runtime_.live_ok = false;
+             own_partial = same_partial(sb);
++            if (sb.partial && !own_partial) runtime_.live_ok = false;
+             own_partial_from0 = sb.partial_from0;
+             own_partial_chunk = sb.partial_chunk;
+         }
+         sb.cached = false;
+         sb.partial = false;
+@@ -165,11 +176,11 @@
+         own_partial = same_partial(s0);
+         own_partial_from0 = s0.partial_from0;
+         own_partial_chunk = s0.partial_chunk;
+         runtime_.live = std::move(s0.ids);
+         runtime_.live_imgs = std::move(s0.imgs);
+-        runtime_.live_ok = runtime_.o.prompt_cache > 0;
++        runtime_.live_ok = runtime_.o.prompt_cache > 0 && (!s0.partial || own_partial);
+         runtime_.cvec_cached = s0.cvec;
+         merge_slot_checkpoints(s0.checks, runtime_.checks,
+                                [](const int32_t* a, size_t n_ids, const int32_t* b) {
+                                    return basalt::core::conversation_ids_equal(a, n_ids, b);
+                                });
+@@ -184,14 +195,34 @@
+     // the slot this request reads into: its own conversation is `live` already
+     own_slot = in_slot ? slot_b : runtime_.slot0_solo() ? 0 : -1;
+     // every source checks its own control-vector state: a parked conversation may hold the wanted one when the live
+     // conversation does not
+     if (runtime_.o.prompt_cache > 0) respell_prompt();
++    const int64_t stop = prefix_stop();
++    const auto usable = [stop](const ConvCheckpoint& c) { return c.usable_at(stop); };
++    // Diagnostic only. Raw token overlap does not imply reusable session state.
++    int64_t common = 0;
++    auto inspect_ids = [&](const std::vector<int32_t>& v) {
++        if ((int64_t)v.size() > common)
++            common = std::max(common, shared_start(ids32.data(), (int64_t)ids32.size(), v.data(), (int64_t)v.size()));
++    };
++    if (runtime_.live_ok) inspect_ids(runtime_.live);
++    for (const auto& c : runtime_.checks) inspect_ids(c.ids);
++    if (in_slot && runtime_.slot0_solo()) {
++        inspect_ids(solo_book.live);
++        for (const auto& c : solo_book.checks) inspect_ids(c.ids);
++    }
++    for (const auto& s : runtime_.bs) if (s.cached || s.active) {
++        inspect_ids(s.ids);
++        for (const auto& c : s.checks) inspect_ids(c.ids);
++    }
++    const auto slot_common = common;
++    runtime_.conversations->visit_ram_prefixes(inspect_ids);
+     if (runtime_.o.prompt_cache > 0 && want_cvec == runtime_.cvec_cached) {
+         if (runtime_.live_ok && starts_with(runtime_.live, runtime_.live_imgs)) { resume = (int64_t) runtime_.live.size(); from_live = true; }
+         for (const ConvCheckpoint& c : runtime_.checks)
+-            if ((int64_t) c.ids.size() > resume && starts_with(c.ids, c.imgs)) {
++            if ((int64_t) c.ids.size() > resume && usable(c) && starts_with(c.ids, c.imgs)) {
+                 resume = (int64_t) c.ids.size();
+                 from_live = false;
+             }
+     }
+     // the slots: an idle slot that holds the start of this prompt (the conversation it served last) is a
+@@ -208,21 +239,21 @@
+     const auto eligible = [&](int slot, const std::vector<int32_t>& ids, const std::vector<ImgKey>& imgs) {
+         return starts_with(ids, imgs) && runtime_.slot_copy_possible(slot, (int64_t) ids.size());
+     };
+     SlotStart<ConvCheckpoint> from;
+     if (runtime_.o.prompt_cache > 0 && runtime_.slots_copy_checkpoints()) {
+-        from = slot_start(runtime_.bs, own_slot, want_cvec, resume, runtime_.slots_share_cells() && !in_slot, eligible);
++        from = slot_start(runtime_.bs, own_slot, want_cvec, resume, runtime_.slots_share_cells() && !in_slot, eligible, usable);
+         // The solo session's chain is slot 0's conversation, a source for requests in another slot.
+         if (in_slot && runtime_.slot0_solo() && solo_book.cvec == want_cvec)
+-            from = chain_or_slot(from, 0, solo_book.checks, resume, eligible);
++            from = chain_or_slot(from, 0, solo_book.checks, resume, eligible, usable);
+     }
+     // Do not replace a better local or tiered match. Retain the original checkpoint and root on the new branch.
+     slot_source = from.slot;
+     slot_tokens = from.tokens;
+     slot_ck = from.at;
+     slot_chain = from.chain;
+-    parked = runtime_.conversations->best(ids32, runtime_.req_imgs, want_cvec);
++    parked = runtime_.conversations->best(ids32, runtime_.req_imgs, want_cvec, stop);
+ 
+     in_tokens = parked.tokens;   // where the incoming image continues: the RAM tier's match or the disk's
+     in_live = parked.live;
+     // the disk tier, when it holds a longer start than every other source: read back cut at its match, after the
+     // RAM guard's wait below (the read takes RAM)
+@@ -360,11 +391,11 @@
+             incoming.emplace(std::move(image));
+             in_tokens = on_disk.tokens;
+             in_live = true;
+         }
+         if (!incoming) {   // not read: the RAM tier's match, when the shed left one
+-            const auto again = runtime_.conversations->best(ids32, runtime_.req_imgs, want_cvec);
++            const auto again = runtime_.conversations->best(ids32, runtime_.req_imgs, want_cvec, stop);
+             if (again.tokens > std::max(resume, slot_tokens)) {
+                 incoming_lent = runtime_.conversations->shares_start_only(again);
+                 runtime_.conversations->note_hit(again.index);
+                 incoming.emplace(runtime_.conversations->take(again.index));
+                 in_tokens = again.tokens;
+@@ -562,10 +593,13 @@
+     read_from = resume;
+     drop_stale_reuse();   // another session may have overwritten the cells since
+     runtime_.conversations->limit_reuse(read_from);
+     runtime_.pp_total = n;
+     runtime_.pp_from = read_from;
++    basalt::log::info("basalt cache", "slot=%d n=%lld common=%lld slot_common=%lld ram_match=%lld read_from=%lld remaining=%lld live=%d",
++        own_slot, (long long)n, (long long)common, (long long)slot_common, (long long)parked.tokens,
++        (long long)read_from, (long long)(n-read_from), int(from_live));
+     runtime_.pp_reached = read_from;
+     runtime_.pp_t0 = r0;
+     prompt_parts_reset();
+     // the cells past this request's room hold nothing it reads (the outgoing conversation is parked by now):
+     // a longer one before it gives them back to the expert cache
+--- a/src/program/serve/runtime.cpp
++++ b/src/program/serve/runtime.cpp
+@@ -444,11 +444,11 @@
+     c.source = source;
+     c.ids.assign(ids, ids + to);
+     c.imgs = std::move(imgs);
+     basalt::core::RunningState rs;
+     state_refused = false;
+-    if (const basalt::model::Result r = s.running_state(to, true, rs); !r.ok()) {
++    if (const basalt::model::Result r = c.prefix_rows ? s.prefix_state(to, rs) : s.running_state(to, true, rs); !r.ok()) {
+         err = r.message;
+         state_refused = true;
+         return false;
+     }
+     c.state_a.resize(rs.bytes());
+@@ -548,11 +548,12 @@
+     // the anchor stays beside the root and the latest turn ends; a new one replaces it
+     if (sl.pend_anchor)
+         for (ConvCheckpoint& k : sl.checks) k.anchor = false;
+     const bool has_anchor = std::any_of(sl.checks.begin(), sl.checks.end(), [](const ConvCheckpoint& k) { return k.anchor; });
+     const size_t most = basalt::program::conv_cache::kSlotCheckpoints + (has_media_prefix ? 1 : 0) +
+-                        (has_media_end ? 1 : 0) + (has_anchor ? 1 : 0);
++                        (has_media_end ? 1 : 0) + (has_anchor ? 1 : 0) +
++                        std::min<size_t>(4, std::count_if(sl.checks.begin(), sl.checks.end(), [](const ConvCheckpoint& c) { return c.source == ConvCheckpoint::kPeriodic; }));
+     while (sl.checks.size() >= most) {
+         const size_t oldest = slot_checkpoint_victim(sl.checks, media_prefix, media_end);
+         sl.checks.erase(sl.checks.begin() + (std::ptrdiff_t) oldest);
+     }
+     c.anchor = sl.pend_anchor;
+--- a/src/program/serve/session_request.cpp
++++ b/src/program/serve/session_request.cpp
+@@ -216,11 +216,15 @@
+     rt_.session().kv_room_take();
+     return true;
+ }
+ 
+ bool SessionRequest::checkpoint_mount(const ConvCheckpoint& c) {
++    if (c.prefix_rows && (!c.usable_at(prefix_stop()) || c.prefix_rows != rt_.session().prefix_warmup())) {
++        runtime_.err = "insufficient continuation for prefix snapshot"; return false;
++    }
+     const basalt::model::Result r = rt_.restore_running_from(c.state_a, (int64_t) c.ids.size());
++    if (r.ok() && c.prefix_rows) rt_.session().prefix_mounted((int64_t)c.ids.size());
+     if (!r.ok()) runtime_.err = r.message;
+     return r.ok();
+ }
+ 
+ Flow SessionRequest::set_sampling() {
+--- a/src/program/serve/session_request_read.cpp
++++ b/src/program/serve/session_request_read.cpp
+@@ -112,10 +112,13 @@
+ }
+ 
+ // Positions at..to: text through the model's prompt path, or a short part before the last token as decode windows,
+ // pictures as rows, then the checkpoint of a turn or root part.
+ Flow SessionRequest::read_to(int64_t to) {
++    const int warm = to == periodic_at && turn_at == n - 1 && prefix_stop() == turn_at
++                     ? rt_.session().prefix_warmup() : 0;
++    const bool lower = warm > 0 && warm <= turn_at - to;
+     if (at == read_from) rt_.prefault_during_prefill(n, rt_.active_slot());
+     // A shorter admitted request can still owe its first windows. Give it a bounded turn before a parked read resumes,
+     // or before a fresh multi-chunk between-rounds read would hold newly admitted slots behind chunk 1.
+     const bool first_turn_resumed = at == read_from && resumed_partial && rt_.session().prefill_yieldable();
+     const bool first_turn_fresh =
+@@ -268,24 +271,33 @@
+             // a batch admission of a model that reads beside the windows reads one chunk of the canonical grid at a time (it
+             // ends at the next multiple of the chunk), also with no slot decoding: a shorter request that arrives meanwhile
+             // may still have it give way (BYIELD)
+             const int cur = rt_.active_slot();
+             const bool slot_idle = cur >= 0 && (size_t) cur < rt_.bs.size() && !rt_.bs[(size_t) cur].active;
+-            const bool gridded = admission_gridded(rt_.batch_on(), runtime_.admit_slot, rt_.bs.size(), slot_idle,
+-                                                    runtime_.o.prompt_cache);
++            // Avoid streaming the cold experts twice just to cross a 32K boundary.
++            // Keep the grid when another sequence decodes or a yielded chunk resumes.
+             const bool batch_running = rt_.batch_running();
+-            const int alone_rows = gridded && !batch_running ? rt_.session().prefill_alone_rows() : 0;
++            const bool short_tail = at > 0 && text_end == to && to == turn_at && text_end - at <= 8192 &&
++                                    !rt_.batch_running() && !resumed_partial && !resumed_chunk &&
++                                    runtime_.req_imgs.empty() && ppl == nullptr &&
++                                    rt_.session().prefill_alone_rows() == 32768;
++            const int window = concurrent_text_window(
++                rt_.session().prefill_window_rows(), rt_.session().prefill_alone_rows(), rt_.batch_running(),
++                runtime_.req_imgs.empty() && ppl == nullptr, !one_part && !resumed_partial && !resumed_chunk,
++                to == turn_at || to == periodic_at, at, text_end - at);
+             const PromptGridSlice gs = plan_prompt_grid(
+-                at, text_end, gridded, batch_running, rt_.session().prefill_window_rows(), alone_rows,
++                at, text_end,
++                !short_tail && admission_gridded(rt_.batch_on(), runtime_.admit_slot, rt_.bs.size(), slot_idle, runtime_.o.prompt_cache),
++                rt_.batch_running(), window, rt_.session().prefill_alone_rows(),
+                 rt_.session().prefill_beside_rows(), one_part, rt_.session().prefill_alone_min_rows());
+             const int grid = gs.grid;
+             const int64_t end = gs.end;
+             pr.tokens = ids32.data() + at;
+             pr.n_tokens = (int) (end - at);
+             pr.pos = at;
+             pr.total_tokens = (int) (n - 1 - at);
+-            pr.rows_after = to - end;
++            pr.rows_after = (lower ? turn_at : to) - end;
+             pr.more = end < n - 1;
+             if (gs.next_n > 0) {
+                 pr.next_tokens = ids32.data() + end;
+                 pr.next_n = gs.next_n;
+             }
+@@ -317,10 +329,15 @@
+             }
+             if (beside && r.ok()) progress_line("PP", end);
+             if (!runtime_.halted()) {
+                 at = end;
+                 resumed_chunk = 0;
++                if (r.ok() && lower && (at == to || at % 32768 == 0)) {
++                    if (!rt_.checkpoint_at(at, ConvCheckpoint::kPeriodic, ids, warm)) return Flow::error;
++                    rt_.ckd_finish();
++                    basalt::log::info("basalt cache", "prefix=%lld min_rows=%d", (long long)at, warm);
++                }
+                 // a shorter request waits (BYIELD): the read gives way at this chunk's end, its part kept in its slot
+                 // A lone grid can be withdrawn after its part (for example, if a room check succeeded but the
+                 // prompt had to borrow expert slots). In that case finish the read without giving way.
+                 if (r.ok() && grid > 0 && at < text_end &&
+                     (batch_running || rt_.session().prefill_alone_rows() > 0) && yield_admission()) return Flow::quit;
+@@ -364,18 +381,22 @@
+         runtime_.pp_reached = std::max(runtime_.pp_reached, at);
+         progress_line("PP", at);
+         // The full projected block has landed. Keep the image and its state together.
+         if (image && at < to && can_yield && n - 1 - at > kWindowReadMax && yield_requested()) return park_prompt(0);
+     }
++    if (lower) return Flow::proceed;
+     mark_first_phase(FirstTokenTiming::Other);
+     if (part_checkpoint(to) &&
+-        !rt_.checkpoint_at(to, to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids)) {
++        !rt_.checkpoint_at(to, to == periodic_at ? ConvCheckpoint::kPeriodic : to == root_at ? ConvCheckpoint::kRoot : ConvCheckpoint::kTurnEnd, ids)) {
+         std::printf("ERR saving a conversation checkpoint failed: %s\n", runtime_.err.c_str());
+         return Flow::error;
+     }
+     if (part_checkpoint(to) && to == turn_at && to != root_at && turn_anchor) mark_turn_anchor(runtime_.checks, to);
+     mark_first_phase(FirstTokenTiming::Checkpoint);
++    if (part_checkpoint(to)) basalt::log::info("basalt cache", "checkpoint=%lld kind=%s count=%zu",
++        (long long)to, to == periodic_at ? "stride" : to == root_at ? "root" : turn_anchor ? "anchor" : "turn",
++        runtime_.checks.size());
+     if (after_image && can_yield && n - 1 - at > kWindowReadMax && !runtime_.halted() && yield_requested()) return park_prompt(0);
+     return Flow::proceed;
+ }
+ 
+ // One chunk of a batch admission's prompt read beside the running slots: the chunk runs on a worker thread (its kernels on
+--- a/src/program/serve/session_runtime.hpp
++++ b/src/program/serve/session_runtime.hpp
+@@ -132,11 +132,11 @@
+     bool slot_copy_possible(int b, int64_t positions) override {
+         return !bs[(size_t) b].swapped && session().can_copy_cells_from(*sessions_[(size_t) b], positions);
+     }
+     int64_t slot_context(int) const override { return o.max_context; }
+     bool slot0_solo() const override { return o.batch > 0; }
+-    bool checkpoint_at(int64_t to, ConvCheckpoint::Source source, const std::vector<int64_t>& prompt);
++    bool checkpoint_at(int64_t to, ConvCheckpoint::Source source, const std::vector<int64_t>& prompt, int prefix_rows = 0);
+     basalt::model::Result save_running_now(basalt::core::CheckpointBytes& to, int64_t pos);
+     size_t running_bytes_at(int64_t pos);
+     // session_pool.cpp
+     basalt::model::Result restore_running_from(const basalt::core::CheckpointBytes& from, int64_t pos);
+     bool reserve_checkpoints();
+--- a/src/program/serve/session_write.cpp
++++ b/src/program/serve/session_write.cpp
+@@ -423,11 +423,15 @@
+         if (!r.ok()) { e = r.message; return false; }
+         return true;
+     }
+     const int64_t pos = (int64_t) at->ids.size();
+     basalt::model::Result r = session().copy_cells_from(*sessions_[(size_t) b], pos);
++    if (at->prefix_rows && at->prefix_rows != session().prefix_warmup()) {
++        e = "prefix model mismatch"; return false;
++    }
+     if (r.ok()) r = restore_running_from(at->state_a, pos);
++    if (r.ok() && at->prefix_rows) session().prefix_mounted(pos);
+     if (!r.ok()) { e = r.message; return false; }
+     return true;
+ }
+ 
+ // slot 0 is the solo session, the only way a request reaches this with its state elsewhere
+@@ -436,19 +440,24 @@
+     e = "this model's slots copy no cells";
+     return false;
+ }
+ 
+ /// The running state at `to`, kept in the chain; the oldest goes first past --prompt-cache.
+-bool SessionRuntime::checkpoint_at(int64_t to, ConvCheckpoint::Source source, const std::vector<int64_t>& prompt) {
++bool SessionRuntime::checkpoint_at(int64_t to, ConvCheckpoint::Source source, const std::vector<int64_t>& prompt, int prefix_rows) {
+     // a session with no running state (running_bytes() == 0, adapter.hpp) has nothing to checkpoint;
+     // skip it the way reserve_checkpoints() already does, instead of failing the request with the
+     // adapter's "this model keeps no checkpoint"
+     if (o.prompt_cache <= 0 || to < 1 || session().running_bytes() == 0) return true;
+     ckd_finish();   // the save before this one lands first; one that failed has left the chain
++    if (!prefix_rows)
++        checks.erase(std::remove_if(checks.begin(), checks.end(), [to](const auto& k) {
++            return k.prefix_rows && (int64_t)k.ids.size() == to;
++        }), checks.end());
+     if (touch_check(to, source)) return true;
+     const std::vector<int32_t> ids(prompt.begin(), prompt.begin() + to);
+     ConvCheckpoint c;
++    c.prefix_rows = prefix_rows;
+     if (!capture_check(session(), to, source, ids.data(), imgs_below(req_imgs, to), c)) {
+         if (!state_refused) return false;
+         note_state_refused("a prompt-cache checkpoint", err);
+         err.clear();
+         return true;

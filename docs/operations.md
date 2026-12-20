@@ -1,6 +1,6 @@
 # Operations
 
-The [v1.0.5 compact cache](compact.md) peaked at 309.8 GiB in one trial. Check the engine log for `NVFP4 cache both tiers`. If the placement fails, stop the service and check available RAM, AVX-512 support and the model digests before switching layouts.
+The [v1.0.6 trial](v1.0.6.md) peaked at 310.6 GiB with the [compact cache](compact.md). Check the engine log for `NVFP4 cache both tiers`. If the placement fails, stop the service and check available RAM, AVX-512 support and the model digests before switching layouts.
 
 ## Host memory
 
@@ -27,7 +27,7 @@ The plan opens a CUDA context. Run it with the target card free before starting 
 ## What changes performance
 
 - **Prefill.** A solo request can use chunks up to 32,768 tokens. The actual chunk size depends on memory and concurrent work. Larger chunks reduce how often offloaded expert weights must be fetched. This does not turn every operation into native FP4 math.
-- **Caching.** A long text turn can save one extra checkpoint near the end. Its position is aligned to 4,096 tokens, leaving 3,072–7,167 tokens before the turn boundary. Saving on every 4K boundary proved expensive. Short tails can cross a chunk boundary in a single read when no other slot is decoding. Restoring needs a previously saved state with an exact token prefix. Changes to tool schemas, system prompts or old messages can eliminate reuse.
+- **Caching.** Eligible single-card reads save lightweight checkpoints at completed 32K boundaries and near the end. A new request must have the same token prefix and enough remaining rows to rebuild upper-layer state. Otherwise the engine uses an earlier eligible checkpoint or rereads the prompt. Changing system text, tool schemas or old messages can reduce reuse.
 - **Memory.** The 8,192 MiB parked-conversation budget is shared across up to 32 entries. A 32,768 MiB free-memory floor can prevent saving another entry. The disk conversation tier is off. Engine logs can still be written under `.build/cache`. Protect them like other local operational data.
 - **Generation.** The patch specializes the DSpark bias calculation for one to four slots. The target model validates proposals. The 128 draft experts belong to the drafter. They are separate from the target model's 384 routed experts per layer.
 - **CPU.** The worker pool may spin while waiting. Compare token latency and cgroup throttling before increasing the worker count. Change one parameter at a time and repeat the same workload.
@@ -43,4 +43,34 @@ The plan opens a CUDA context. Run it with the target card free before starting 
 | Slow follow-ups | Compare server prefill counts and restored tokens. Keep the beginning of the prompt stable and test a second turn within the same process. |
 | Failed build | Confirm x86-64, free Docker storage and network access to NVIDIA, Ubuntu, GitHub and Python packages. Try `JOBS=2 ./build.sh` for lower build memory use. |
 
-For a fresh build after changing the patch, move the existing `.build/basalt-0.8.0` source directory aside before rerunning the build. Do not move an active cache or any model files. The archive checks protect the downloaded archives. Use a clean checkout if a prepared source tree has been modified.
+## Upgrade from v1.0.5
+
+Start in a clean v1.0.5 checkout. Record the current image ID, keep the old image, and retain your existing `.env`, key, model and cache directory. These commands assume the standard Compose project in this checkout. Finish active requests before switching. A restart loses in-memory conversation state.
+
+```bash
+git status --short
+docker compose images heabsy
+git fetch origin --tags
+git switch --detach v1.0.6
+./build.sh
+./serve.sh stop
+./serve.sh header
+./serve.sh plan
+./serve.sh start
+./serve.sh status
+python3 bench/check.py --parallel 4
+```
+
+The build uses `deepseek-basalt:0.10.0-sm120-r12-source`. Check that the selected GPU, context and placements match the plan before starting. Confirm normal responses and cache hits on the second turn. The runtime and model conversion use separate source trees. For a future upstream release, follow the [patch review procedure](../patches/v0.10.0/README.md).
+
+### Roll back
+
+The v1.0.5 checkout selects the previous local image. Keep the same deployment directory and use the same account.
+
+```bash
+./serve.sh stop
+git switch --detach v1.0.5
+./serve.sh start
+./serve.sh status
+python3 bench/check.py --parallel 4
+```

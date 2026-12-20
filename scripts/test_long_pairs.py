@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-tree = Path(Path(".build/r11-compact-source").read_text().strip())
+tree = Path(Path(".build/runtime-source").read_text().strip())
 source = tree / "serve/engine/process_slots.py"
 method = next(n for n in ast.walk(ast.parse(source.read_text()))
               if isinstance(n, ast.FunctionDef) and n.name == "_meet")
