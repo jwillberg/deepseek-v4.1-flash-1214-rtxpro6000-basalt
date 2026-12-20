@@ -2,8 +2,8 @@
   "files": {
     "include/basalt/admit61.inc": {
       "before": null,
-      "after": "facc8cabe95132781b50b61243d78e70833d3d9a4647848da18a801819a58094",
-      "part": "05-prefill"
+      "after": "518c349beeff0e0038b1714fd44553e953a119b994b74bef0766e8951ab12021",
+      "part": "08-group-slots"
     },
     "include/basalt/core/conversation_cache.hpp": {
       "before": "983978ce25558bb070b64cb0a463cce800350c41b452f8d5b2e291f2435e9cfd",
@@ -47,13 +47,13 @@
     },
     "serve/engine/process_batch.py": {
       "before": "3fb8ae119186ae410a8c42f9ba609b156db1a9f1c60ed26c9d4aae0507ca8f7a",
-      "after": "5bb1d269508b6d31f5ac2823b25b55f22f5aa7ece533413ac856a41a48402a00",
-      "part": "07-cache-hints"
+      "after": "3df402cfa0fac230821b51d6aea88f3dd5005b428902f8e59c4be5dfad37e853",
+      "part": "08-group-slots"
     },
     "serve/engine/process_slots.py": {
       "before": "95694716164adcb7b0ecb8e3ee627281011169bb8864487df262180fb781dbd2",
-      "after": "f74065c33ec1e208eb0465474aeb5d94e0136362b7b6f5d754d30a12cbf94eaf",
-      "part": "02-scheduler"
+      "after": "b9f946e5b707f17eb4de688b8550faad46a4134dd0beca9bbd639ae662c4db4d",
+      "part": "08-group-slots"
     },
     "serve/service.py": {
       "before": "9e405462815cc805530d00a1216fddd87c3d9ef0da7511031e9bc0718b1a0392",
@@ -269,6 +269,11 @@
       "before": null,
       "after": "0bf3f3c896d4539ad71de30ff0e9316e9889f5df2a11dd1f359043c73904e01c",
       "part": "07-cache-hints"
+    },
+    "serve/engine/process.py": {
+      "before": "2a1a33d31b2244fbc0b91fd37a657c036137f7e86957b657ba802a26ff28dc62",
+      "after": "2ef4e08bda6f1014cdf3d9e90c7fad4e3b8d1c6047e91728c6013a0f35694f0c",
+      "part": "08-group-slots"
     }
   },
   "patches": {
@@ -278,7 +283,8 @@
     "04-compact.patch": "4ee22b64678fe741e59ee64a51191d350480deae29e1d2c2bfed1f0ef2fc937a",
     "05-prefill.patch": "273ec8a97d8289057622ac59b81268f1d7b0d683245f486ae48ace6a34f3bed8",
     "06-draft-metrics.patch": "60a8642dcb1b5446bb56f5f6d428ad705cb5ffa458e14a94fa093e7d3ef4abed",
-    "07-cache-hints.patch": "f30f2d47f775e8a720bfdb9296e2fdae9190c124fdb7d37394f021e6bf1194cf"
+    "07-cache-hints.patch": "f30f2d47f775e8a720bfdb9296e2fdae9190c124fdb7d37394f021e6bf1194cf",
+    "08-group-slots.patch": "15c7033e8986dc514cee990b6b5beaebe2c1584d6502a940e1ebf32bd1ace3eb"
   },
   "archive": "15e2f3114362bf5127e1adbef4c054b7e954b01ea48f361939e24c2eb30b7aba"
 }

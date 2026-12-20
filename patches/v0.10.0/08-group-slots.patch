@@ -1,0 +1,207 @@
+--- a/include/basalt/admit61.inc
++++ b/include/basalt/admit61.inc
+@@ -125,7 +125,13 @@
+         sl.partial=true;sl.partial_prompt=std::move(prompts[j]);sl.partial_imgs.clear();sl.partial_from0=true;sl.partial_chunk=0;
+     }
+     if(!saved.empty())rt.trim_check_pool();
+-    info61=" g61="+std::to_string(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-at).count());
++    // Publish only completed members, in the same order as the handles below.
++    info61 = " slots61=";
++    for (size_t j = 0; j < slots.size(); ++j) {
++        if (j) info61 += ",";
++        info61 += std::to_string(free[j]);
++    }
++    info61+=" g61="+std::to_string(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-at).count());
+     for(size_t j=0;j<slots.size();j++)info61+=","+std::to_string(handles[j]);
+     fprintf(stderr,"GROUP61 done slots=%zu rows=%d ms=%.2f\n",slots.size(),total,
+         std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-at).count());
+--- a/serve/engine/process.py
++++ b/serve/engine/process.py
+@@ -442,6 +442,7 @@
+         self.slot_order = list(range(self.batch))
+         self.slot_q = [queue.Queue() for _ in range(self.batch)]
+         self.slot_busy = [False] * self.batch
++        self._prepared_slots: dict[int, tuple[int, int]] = {}
+         # tokens each slot holds (the engine's count, kept up to date as requests end), when it was last used, and a
+         # count of its changes: what a prompt's held prefix said of the slot is stale once the slot changed
+         self.slot_held: list[int] = [0] * self.batch
+--- a/serve/engine/process_slots.py
++++ b/serve/engine/process_slots.py
+@@ -349,22 +349,39 @@
+                         break
+                 if len(others) == 2:
+                     extra = " pack61=" + " ".join(others)
++            # A waiter with a ticket can select a slot without the control lock.
++            queue = getattr(self, "admission", None)
++            if extra and (getattr(self, "_prepared_slots", None) or queue or getattr(queue, "room", None)):
++                extra = ""
+         self._send(f"PMATCH {handle}{extra}")
+         line = self._drain_control("PMATCH", born=born)
+         if line is None:
+             raise EngineDied(f"the engine stopped unexpectedly (exit code {self.exit_code()})")
+         if line.startswith("ERR"):
+             raise request_err(line[4:].strip())
++        assigned = {}
+         if " g61=" in line:
+             line,record=line.rsplit(" g61=",1)
+-            elapsed,*joined=record.split(",")
+-            with self.slot_cv:
+-                if not hasattr(self,"_time61"): self._time61={}
+-                for x in joined:
+-                    if (born,int(x)) in getattr(self,"_group61",{}) or (born,int(x)) in getattr(self,"_waiting77",{}) or int(x)==handle:
+-                        self._time61[(born,int(x))]=float(elapsed)
++            try:
++                duration, *members = record.split(",")
++                elapsed = float(duration)
++                joined = [int(x) for x in members]
++                if " slots61=" in line:
++                    line, indices = line.rsplit(" slots61=", 1)
++                    ids = [int(x) for x in indices.split(",")]
++                    expected = [handle] + [int(x) for x in extra.removeprefix(" pack61=").split()]
++                    if (len(ids) != len(joined) or len(set(ids)) != len(ids)
++                            or len(ids) < 2 or any(b not in self.slot_order for b in ids)
++                            or joined != expected[:len(joined)]):
++                        raise ValueError
++                    assigned = dict(zip(ids, joined))
++            except ValueError:
++                raise EngineError("invalid joint prefill result") from None
++        else:
++            joined = []
+         meet = [0] * self.batch
+         turns = set()
++        lengths = {}
+         try:
+             for b, w in enumerate(line.split()[2:self.batch + 2]):
+                 if w.endswith(":turn"):
+@@ -372,11 +389,48 @@
+                     w = w.removesuffix(":turn")
+                 match, held = (int(v) for v in w.split(":"))
+                 meet[b] = match
+-                if not self.slot_busy[b]:
+-                    self.slot_held[b] = held
++                lengths[b] = held
+         except ValueError:
+             raise EngineError(f"the engine's reply to a prompt was not understood: {line}") from None
++        with self.slot_cv:
++            if joined and self.gen != born:
++                raise EngineDied("the engine restarted during joint prefill")
++            if assigned and any(b not in lengths or lengths[b] <= 0 for b in assigned):
++                raise EngineError("missing joint prefill prefix")
++            for b, length in lengths.items():
++                if self.slot_busy[b]:
++                    continue
++                if b in assigned:
++                    # Invalidate old match snapshots even if the new prefix has the same length.
++                    self._hold(b, length)
++                    self.slot_owner.pop(b, None)
++                else:
++                    self.slot_held[b] = length
++            if joined:
++                if not hasattr(self, "_time61"):
++                    self._time61 = {}
++                live = set()
++                for h in joined:
++                    k = (born, h)
++                    entry = getattr(self, "_group61", {}).get(k) or getattr(self, "_waiting77", {}).get(k)
++                    if entry and not entry[1].is_set():
++                        self._time61[k] = elapsed
++                        live.add(h)
++                    elif h == handle:
++                        self._time61[k] = elapsed
++                for b, h in assigned.items():
++                    if not self.slot_busy[b] and (h == handle or h in live):
++                        self._prepared_slots[b] = (born, h)
++                self.slot_cv.notify_all()
+         return meet, turns
++
++    def _forget_prepared(self, key):
++        """Release only this prompt's unclaimed slots. Caller holds slot_cv."""
++        prepared = getattr(self, "_prepared_slots", {})
++        for b in tuple(prepared):
++            if prepared[b] == key:
++                del prepared[b]
++                self.slot_cv.notify_all()
+ 
+     def queue_depth(self) -> int:
+         """Requests waiting for the engine or a free slot."""
+@@ -401,7 +455,8 @@
+         if pin_session and session is not None:
+             if any(self.slot_busy[b] and self.slot_owner.get(b) == session for b in self.slot_order):
+                 return None
+-        free = [b for b in self.slot_order if not self.slot_busy[b]]
++        prepared = getattr(self, "_prepared_slots", {})
++        free = [b for b in self.slot_order if not self.slot_busy[b] and b not in prepared]
+         if not free:
+             return None
+ 
+@@ -495,6 +550,7 @@
+     def claim_slot(self, slot: int, session: str | None) -> None:
+         """Bind `slot` to `session` (caller holds slot_cv), dropping whoever held it: one slot, one owner.  A session
+         keeps every slot it took: its agents' conversations may run in several at once."""
++        getattr(self, "_prepared_slots", {}).pop(slot, None)
+         self.slot_thread[slot] = threading.get_ident()
+         if session is None:
+             return
+--- a/serve/engine/process_batch.py
++++ b/serve/engine/process_batch.py
+@@ -99,6 +99,7 @@
+                 getattr(self,"_waiting77",{}).pop((birth61,handle),None)
+                 getattr(self,"_group61",{}).pop((birth61,handle),None)
+                 getattr(self,"_time61",{}).pop((birth61,handle),None)
++                self._forget_prepared((birth61, handle))
+             if held["gen"] == self.gen and self.alive():
+                 try:
+                     self._send(f"PFREE {held['handle']}")       # the engine drops the held prompt
+@@ -132,6 +133,9 @@
+                 meet, turns = self._meet(handle, self.gen)
+                 with self.slot_cv:
+                     ms61=getattr(self,"_time61",{}).pop((self.gen,handle),0.)
++                    # PMATCH just replaced the idle prefixes for these reserved slots.
++                    for b in getattr(self, "_prepared_slots", {}):
++                        snap[b] = self.slot_epoch[b]
+                 if ms61:
+                     self.read_ms+=ms61
+                     if not first:first.append(0)
+@@ -232,6 +236,8 @@
+                     # DeepSeek parks at the BGEN admission grid. A long first read
+                     # must use that path even when nobody else is waiting yet.
+                     if self.batch == 4 and any_slot and "hint" in held and n > 32768 and not out and held["cost"] * 2 > n:
++                        alone = False
++                    if getattr(self, "_prepared_slots", None):
+                         alone = False
+                     if alone and left > 1 and any_slot:
+                         solo_meets = meets()
+@@ -339,12 +345,21 @@
+                                         self.admission.leave(ticket)
+                                         ticket = None
+                                     cur_meets = meets()
+-                                    slot = self.pick_slot(cur_meets, size(), session, pin_session, turns,
+-                                                          self.slot_hint(stamps))
++                                    prepared = getattr(self, "_prepared_slots", {})
++                                    slot = None
++                                    if prepared:
++                                        slot = next((b for b, key in prepared.items()
++                                                     if key == (self.gen, handle) and self.gen == held["gen"]
++                                                     and not self.slot_busy[b]), None)
++                                    if slot is None:
++                                        slot = self.pick_slot(cur_meets, size(), session, pin_session, turns,
++                                                              self.slot_hint(stamps))
+                                     if ticket is not None and slot is not None:
+                                         busy_sessions = {self.slot_owner[b] for b in self.slot_order
+                                                          if self.slot_busy[b] and b in self.slot_owner}
+-                                        if self.admission.may_go(ticket, busy_sessions):
++                                        # A previously admitted group member can only claim its own reservation.
++                                        # An older ticket waiting for that very slot cannot block the group.
++                                        if prepared.get(slot) == (self.gen, handle) or self.admission.may_go(ticket, busy_sessions):
+                                             self.note_slot_choice(slot, cur_meets, size(), session, turns)
+                                             self.slot_busy[slot] = True
+                                             self.claim_slot(slot, session)
+@@ -466,6 +481,8 @@
+                             with self.slot_cv:
+                                 ends = self.slot_ends
+                                 self.admission.room_refused(place, ends)
++                                # KV pressure supersedes soft reservations. Keep the oldest room waiter runnable.
++                                getattr(self, "_prepared_slots", {}).clear()
+                                 self.slot_busy[slot] = False
+                                 self.slot_cv.notify_all()
+                             slot, slot_gen = None, None

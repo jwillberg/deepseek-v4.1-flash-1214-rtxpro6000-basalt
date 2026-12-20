@@ -12,7 +12,7 @@ bash scripts/check-v010.sh
 JOBS=8 bash scripts/check-v010.sh --build
 ```
 
-The check uses a fresh directory, pins the archive digest, checks a manifest before and after applying the patches, and tests for corrupted inputs. It also checks the window policy, warm hints, long groups and a synthetic NVFP4 round trip. Linux hosts also run the C++ conversation cache and prefix boundary tests. The optional target builds `deepseek-basalt:0.10.0-sm120-r13-source`. Neither command starts an inference service. The repository Compose file selects the same local build tag. A local build has its own image ID, so validate that image on the target hardware before switching to it.
+The check uses a fresh directory, pins the archive digest, checks a manifest before and after applying the patches, and tests for corrupted inputs. It also checks the window policy, warm hints, long groups and a synthetic NVFP4 round trip. Linux hosts also run the C++ conversation cache and prefix boundary tests. The optional target builds `deepseek-basalt:0.10.0-sm120-r14-source`. Neither command starts an inference service. The repository Compose file selects the same local build tag. A local build has its own image ID, so validate that image on the target hardware before switching to it.
 
 ## Port to a later upstream release
 
@@ -42,6 +42,8 @@ The old patch series had 39 of 163 hunks that failed to apply directly. A three-
 | 04-compact | Expert layout, loader, CPU and CUDA kernels |
 | 05-prefill | DeepSeek integration, prompt chunks and activation state |
 | 06-draft-metrics | Combined proposal counters across internal passes, with a scripted DeepSeek EOS regression test |
+| 07-cache-hints | Expire scheduler estimates after eviction and cache clears |
+| 08-group-slots | Bind each prepared prefix to its request until admission, cancellation or release |
 
 These are separate review units. Apply the full set in order. Layout changes span the loader and the reader. A build containing a partial set can compile with incompatible representations. For an incompatible future archive the staging tool exits before writing the destination. A successful source check still requires a runtime comparison.
 
