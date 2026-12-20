@@ -12,7 +12,7 @@ bash scripts/check-v010.sh
 JOBS=8 bash scripts/check-v010.sh --build
 ```
 
-The check uses a fresh directory, pins the archive digest, checks a manifest before and after applying the patches, and tests for corrupted inputs. It also checks the window policy, warm hints, long groups and a synthetic NVFP4 round trip. Linux hosts also run the C++ conversation cache and prefix boundary tests. The optional target builds `deepseek-basalt:0.10.0-sm120-r12.1-source`. Neither command starts an inference service. The repository Compose file selects the same local build tag. A local build has its own image ID, so validate that image on the target hardware before switching to it.
+The check uses a fresh directory, pins the archive digest, checks a manifest before and after applying the patches, and tests for corrupted inputs. It also checks the window policy, warm hints, long groups and a synthetic NVFP4 round trip. Linux hosts also run the C++ conversation cache and prefix boundary tests. The optional target builds `deepseek-basalt:0.10.0-sm120-r13-source`. Neither command starts an inference service. The repository Compose file selects the same local build tag. A local build has its own image ID, so validate that image on the target hardware before switching to it.
 
 ## Port to a later upstream release
 

@@ -1,0 +1,295 @@
+--- a/src/program/serve/protocol.cpp
++++ b/src/program/serve/protocol.cpp
+@@ -176,6 +176,7 @@
+                     disk.put(std::move(sc), disk_queue_cap()))
+                     ++handed;
+         });
++    if (shed) report_conversations();   // the admission gate may return before another park
+     if (shed)
+         basalt::log::info("basalt serve", "conversation cache: RAM admission short, shed %zu parked conversation%s (%zu handed to the disk tier) and retried (need %zu MiB plus %llu MiB floor)",
+                           shed, shed == 1 ? "" : "s", handed, (size_t) (need >> 20), (unsigned long long) o.conversation_cache_min_free_mib);
+--- a/src/program/serve/runtime.cpp
++++ b/src/program/serve/runtime.cpp
+@@ -3,6 +3,7 @@
+ #include "prompt_parts.hpp"
+ 
+ #include "basalt/core/on_device.hpp"
++#include "basalt/protocol.hpp"
+ #include "basalt/core/trace_recorder.hpp"
+ #include "basalt/platform/cpu.hpp"
+ #include "basalt/platform/process.hpp"
+@@ -322,7 +323,11 @@
+         if (freed > 0)
+             basalt::log::info("basalt serve", "RAM guard: %zu parked conversations (%zu MiB) leave RAM, %zu of them "
+                               "to disk", parked, freed >> 20, to_disk);
+-        if (to_disk > 0) report_conversations();   // as above: nothing else carries the disk tier's figures out
++        // A bulk clear does not increment the ordinary eviction counter.
++        if (parked > 0) {
++            basalt::protocol::emit_text("CONV invalidate_hints=1\n");
++            report_conversations();
++        }
+     }
+     if (const size_t pooled = basalt::core::CheckpointBytes::allocator_type::release_pooled(); pooled > 0)
+         basalt::log::info("basalt serve", "RAM guard: freed %zu MiB of checkpoint blocks kept for reuse",
+@@ -369,7 +374,8 @@
+         // Conversations this wrote to disk are counted in the store, and the store's figures leave the engine only on
+         // report_conversations()'s line: without this the RAM tier's pressure emptying itself onto the disk tier is
+         // a write the disk tier never tells anyone about.
+-        if (moved.written > 0) report_conversations();
++        basalt::protocol::emit_text("CONV invalidate_hints=1\n");
++        report_conversations();
+     }
+     return moved.admitted;
+ }
+--- a/serve/engine/process_run.py
++++ b/serve/engine/process_run.py
+@@ -28,6 +28,9 @@
+         self.info = {}
+         self.load_status = {}
+         self.conversation = {}
++        # Owned by this reader. An old child can never invalidate its replacement.
++        self.prefill_epoch = 0
++        self.prefill_hints = {}
+         self.conversation_totals = None
+         self.console = ConsoleLines()
+         self.preempts = PreemptClock()
+@@ -88,6 +91,12 @@
+             except (OSError, ValueError):
+                 pass
+ 
++    def _forget_hints(self, slot_cv):
++        with slot_cv:
++            self.prefill_epoch += 1
++            self.prefill_hints.clear()
++            slot_cv.notify_all()
++
+     def read_output(self, proc, slot_cv):
+         lines, log = self.lines, self.log
+         slot_q, prompt_q, trace_q, cache_q = self.slot_q, self.prompt_q, self.trace_q, self.cache_q
+@@ -109,6 +118,12 @@
+                     continue
+                 if line.startswith("CONV "):                # the conversation cache's figures; never a reply line
+                     facts = conversation_facts(line)
++                    # The cache reports totals, not the identity of the victim.
++                    reset = facts.pop("invalidate_hints", 0)
++                    if reset or any(facts[k] != self.conversation.get(k, 0)
++                                    for k in ("evictions", "disk_evicted", "disk_dropped", "refused", "not_stored")
++                                    if k in facts):
++                        self._forget_hints(slot_cv)
+                     self.conversation = {**self.conversation, **facts}
+                     if "restored" in facts:
+                         ct = dict(self.conversation_totals or {"restores": 0, "restored_tokens": 0, "restored_ms": 0.0})
+@@ -121,6 +136,9 @@
+                     trace_q.put(line)
+                     continue
+                 if line.startswith("CACHE "):               # the answer to CACHE CLEAR; never a reply line
++                    # Apply a successful clear in wire order, even after a caller timeout.
++                    if line.startswith("CACHE conversations="):
++                        self._forget_hints(slot_cv)
+                     cache_q.put(line)
+                     continue
+                 if line.startswith(FATAL_PREFIXES):         # before batch routing
+--- a/serve/engine/hot_prefill.py
++++ b/serve/engine/hot_prefill.py
+@@ -8,13 +8,19 @@
+ _TTL = 900
+ 
+ 
++def current(engine, key):
++    # Caller holds slot_cv. Both the engine and the cache can change during hashing.
++    return key[0] == (engine.gen, engine._run.prefill_epoch)
++
++
+ def plan(engine, generation, text, n, session):
+     # Snapshot under the slot lock. Hash outside it, using one incremental pass.
+     now = monotonic()
+     session = blake2b(str(session).encode(), key=_KEY, digest_size=16).digest()
+     with engine.slot_cv:
++        generation = (generation, engine._run.prefill_epoch)
+         entries = [(end, digest, tokens) for (gen, scope, end, digest), (tokens, t) in
+-                   getattr(engine, "_prefill_hints", {}).items()
++                   engine._run.prefill_hints.items()
+                    if gen == generation and scope == session and now - t < _TTL
+                    and end <= len(text) and abs(tokens - n) <= 8192]
+     # Ignore a small rendering suffix (assistant marker / thinking opener).
+@@ -33,11 +39,9 @@
+ 
+ def remember(engine, key, n):
+     with engine.slot_cv:
+-        if key[0] != engine.gen:
++        if not current(engine, key):
+             return
+-        if not hasattr(engine, "_prefill_hints"):
+-            engine._prefill_hints = {}
+-        hints = engine._prefill_hints
++        hints = engine._run.prefill_hints
+         hints.pop(key, None)
+         hints[key] = (n, monotonic())
+         while len(hints) > _LIMIT:
+--- a/serve/engine/process_batch.py
++++ b/serve/engine/process_batch.py
+@@ -42,16 +42,18 @@
+                     and self.info.get("slot_cache") and n < self.max_context):
+                 key, cost, recent = hot_prefill.plan(self, birth61, ids.body, n, session)
+                 held["hint"] = key
+-                held["cost"] = cost
+-                priority = cost * 2 <= n
+                 with self.slot_cv:
++                    if not hot_prefill.current(self, key):
++                        cost, recent = n, False
++                    held["cost"] = cost
++                    priority = held["priority"] = cost * 2 <= n
+                     if priority:
+                         print(f"[server] scheduling cached candidate n={n} estimated={cost}", flush=True)
+                         self._hot_active = getattr(self, "_hot_active", 0) + 1
+                         self.slot_cv.notify_all()
+                     elif n > 32768 and not any(self.slot_busy) and not self.waiting:
+                         # Give near-simultaneous returns a short head start only with recent history.
+-                        if recent or getattr(self, "_prefill_hints", None):
++                        if recent or self._run.prefill_hints:
+                             self.slot_cv.wait_for(lambda: getattr(self, "_hot_active", 0)
+                                                   or cancel.is_set() or self.gen != birth61, timeout=0.22)
+                             self.slot_cv.wait_for(lambda: not getattr(self, "_hot_active", 0)
+@@ -91,7 +93,7 @@
+                     stream.close()
+         finally:
+             with self.slot_cv:
+-                if priority:
++                if held.get("priority"):
+                     self._hot_active -= 1
+                     self.slot_cv.notify_all()
+                 getattr(self,"_waiting77",{}).pop((birth61,handle),None)
+@@ -177,9 +179,26 @@
+                     self.last["effective_prompt"] = eff_prompt
+         # Only the first admission uses the estimate. Matching, KV room, continuation
+         # and slot ownership always use the full length and the native PMATCH result.
+-        ok = yield from self._take_control(cancel, held.get("cost", size()))
+-        if not ok:
+-            return
++        while True:
++            ok = yield from self._take_control(cancel, held.get("cost", size()))
++            if not ok:
++                return
++            # A queued warm request can lose its park while waiting. Give the
++            # turn back before PMATCH, then re-enter with the full prompt cost.
++            with self.slot_cv:
++                if ("hint" not in held or held["cost"] >= n or
++                        hot_prefill.current(self, held["hint"])):
++                    break
++                held["cost"] = n
++                if held.pop("priority", False):
++                    self._hot_active -= 1
++                    if (self.batch == 4 and 65536 <= n <= 131072 and self.gen == held["gen"]
++                            and os.getenv("BASALT_COHORT61") == "1" and os.getenv("BASALT_LONG_PAIRS", "1") == "1"):
++                        if not hasattr(self, "_waiting77"):
++                            self._waiting77 = {}
++                        self._waiting77[(self.gen, handle)] = (session, cancel, n)
++                    self.slot_cv.notify_all()
++            self._release_control()
+         holding, born = True, self.gen                  # born: engine generation holding the control lines
+         slot, slot_gen, gen0, reserved, reserved_gen = None, None, None, None, None
+         solo_slot, run0, admit0, run_size, ctl_epoch = None, 0, 0, 0, 0
+--- /dev/null
++++ b/serve/tests/test_hint_epoch.py
+@@ -0,0 +1,101 @@
++"""Scheduling estimates must not outlive the KV state that justified them."""
++import io
++import os
++import threading
++import unittest
++from types import SimpleNamespace
++from unittest.mock import patch
++
++from serve.engine import hot_prefill as hp
++from serve.engine.process_batch import EngineBatch
++from serve.engine.process_run import EngineRun
++
++
++class HintEpoch(unittest.TestCase):
++    def setUp(self):
++        self.e = SimpleNamespace(gen=1, slot_cv=threading.Condition(), _run=EngineRun(ended=False))
++        self.n = 100085
++        self.key = self.plan()[0]
++        hp.remember(self.e, self.key, self.n)
++        self.assertEqual(self.plan()[1], 256)
++
++    def plan(self):
++        return hp.plan(self.e, self.e.gen, "code " * 30000, self.n, "session")
++
++    def read(self, *lines, run=None):
++        proc = SimpleNamespace(stdout=io.StringIO("".join(line + "\n" for line in lines)))
++        (run or self.e._run).read_output(proc, self.e.slot_cv)
++
++    def cold(self):
++        self.assertEqual(self.plan()[1], self.n)
++        hp.remember(self.e, self.key, self.n)
++        self.assertEqual(self.plan()[1], self.n)
++        hp.remember(self.e, self.plan()[0], self.n)
++        self.assertEqual(self.plan()[1], 256)
++
++    def test_explicit_clear_and_delayed_completion(self):
++        self.read("CACHE conversations=3 ram_mib=100 disk_conversations=0 disk_mib=0")
++        self.cold()
++
++    def test_failed_clear(self):
++        self.read("CACHE ERR busy")
++        self.assertEqual(self.plan()[1], 256)
++
++    def test_capacity_eviction_and_unchanged_counter(self):
++        self.read("CONV parked=4 bytes=400 evictions=0 refused=0",
++                  "CONV parked=4 bytes=400 evictions=1 refused=0")
++        self.cold()
++        self.read("CONV parked=3 bytes=300 evictions=1 refused=0 restored=12042 restored_ms=1.5")
++        self.assertEqual(self.plan()[1], 256)
++        self.assertEqual(self.e._run.conversation_totals["restored_tokens"], 12042)
++
++    def test_bulk_pressure(self):
++        self.read("CONV invalidate_hints=1", "CONV parked=0 bytes=0 evictions=0 refused=0")
++        self.cold()
++        self.assertNotIn("invalidate_hints", self.e._run.conversation)
++
++    def test_loss_signals(self):
++        for counter in ("refused", "disk_evicted", "disk_dropped", "not_stored"):
++            with self.subTest(counter=counter):
++                self.key = self.plan()[0]
++                self.read("CONV " + counter + "=1")
++                self.cold()
++
++    def test_park_and_restore_are_not_evictions(self):
++        self.read("CONV parked=1 bytes=10 evictions=0 refused=0",
++                  "CONV parked=0 bytes=0 evictions=0 refused=0 restored=100000 restored_ms=1.0")
++        self.assertEqual(self.plan()[1], 256)
++
++    def test_old_child(self):
++        old = self.e._run
++        self.e.gen += 1
++        self.e._run = EngineRun(ended=False)
++        self.cold()
++        self.read("CACHE conversations=1 ram_mib=10", "CONV evictions=2", run=old)
++        self.assertEqual(self.plan()[1], 256)
++
++    @patch.dict(os.environ, {"BASALT_COHORT61": "1", "BASALT_LONG_PAIRS": "1"})
++    def test_evicted_while_queued(self):
++        e = self.e
++        held = dict(handle=33, gen=1, cost=256, priority=True, hint=self.key)
++        costs = []
++        released = []
++        def take(cancel, cost):
++            costs.append(cost)
++            if len(costs) == 1:
++                self.read("CONV evictions=1")
++                return True
++            return False
++            yield
++        e.batch = 4
++        e._hot_active = 1
++        e.sampling_keys = lambda _: ""
++        e._take_control = take
++        e._release_control = lambda: released.append(True)
++        list(EngineBatch._generate_batched(e, [], held, self.n, 2, {}, threading.Event(),
++                                           None, "session", None))
++        self.assertEqual(costs, [256, self.n])
++        self.assertEqual(released, [True])
++        self.assertEqual(e._hot_active, 0)
++        self.assertFalse(held.get("priority"))
++        self.assertIn((1, 33), e._waiting77)

@@ -42,13 +42,13 @@
     },
     "serve/engine/hot_prefill.py": {
       "before": null,
-      "after": "41548fd6a683ecaa5acb1e3ae329a4dcab694b87ac31d4ea7dd5ddc49eab6f1f",
-      "part": "02-scheduler"
+      "after": "12ff7e34d3505013d91033c7a319b94453cf19f91f7d49e11a189e8899b990ce",
+      "part": "07-cache-hints"
     },
     "serve/engine/process_batch.py": {
       "before": "3fb8ae119186ae410a8c42f9ba609b156db1a9f1c60ed26c9d4aae0507ca8f7a",
-      "after": "0f6e9c9dd2b82605279e7577f9bfa9c80cf1619c5f8f0edfc727cb4eb4b36598",
-      "part": "02-scheduler"
+      "after": "5bb1d269508b6d31f5ac2823b25b55f22f5aa7ece533413ac856a41a48402a00",
+      "part": "07-cache-hints"
     },
     "serve/engine/process_slots.py": {
       "before": "95694716164adcb7b0ecb8e3ee627281011169bb8864487df262180fb781dbd2",
@@ -232,8 +232,8 @@
     },
     "src/program/serve/runtime.cpp": {
       "before": "631c24526598b8bc1a15cb9f44181bd89077271b469d6dbcdc67743f4cb7ae71",
-      "after": "a69ff494dc9e8f9058f4fb73761b816571ef651dd1dbb99a412cfb6fca1eeb23",
-      "part": "01-runtime"
+      "after": "1dccf6b624c067566a85a3ad9ed993a4d543509a7a7e74350a2bc18e0410bf8c",
+      "part": "07-cache-hints"
     },
     "src/program/serve/session_request.cpp": {
       "before": "7fc5cc72bb1ee14b852ac9b4755e60d10ac3d394e72343be92a0551c27a671af",
@@ -254,6 +254,21 @@
       "before": "430bfb5270ceb12a9e68f787d362e84bd2d4b9c08fab04fecc83289e673d1c10",
       "after": "3f093838b69412ca5ce6bd6953328bde3328741eee4d42fa7e8225200e4174d0",
       "part": "01-runtime"
+    },
+    "src/program/serve/protocol.cpp": {
+      "before": "4ccaa70fe43e42469863558d48d605273fbc12349448888c461a041e0af8dade",
+      "after": "35c6569414de32d682f8eaf10e2a6fc872583f8f7b88903441447b3b1daf8b7a",
+      "part": "07-cache-hints"
+    },
+    "serve/engine/process_run.py": {
+      "before": "699b5c8ae70f4956eb60a5b7a8a808347687f080fa414d614272e56973b299e2",
+      "after": "c1b08064a85a2f2c1483d97cbaf732b907fadfe9999f52db653b61eb4a0d4c8b",
+      "part": "07-cache-hints"
+    },
+    "serve/tests/test_hint_epoch.py": {
+      "before": null,
+      "after": "0bf3f3c896d4539ad71de30ff0e9316e9889f5df2a11dd1f359043c73904e01c",
+      "part": "07-cache-hints"
     }
   },
   "patches": {
@@ -262,7 +277,8 @@
     "03-dspark.patch": "ae4d10a5ed258c8c94c0322076243f3e1b5b5d53b03495d56f7f2ed7314a5369",
     "04-compact.patch": "4ee22b64678fe741e59ee64a51191d350480deae29e1d2c2bfed1f0ef2fc937a",
     "05-prefill.patch": "273ec8a97d8289057622ac59b81268f1d7b0d683245f486ae48ace6a34f3bed8",
-    "06-draft-metrics.patch": "60a8642dcb1b5446bb56f5f6d428ad705cb5ffa458e14a94fa093e7d3ef4abed"
+    "06-draft-metrics.patch": "60a8642dcb1b5446bb56f5f6d428ad705cb5ffa458e14a94fa093e7d3ef4abed",
+    "07-cache-hints.patch": "f30f2d47f775e8a720bfdb9296e2fdae9190c124fdb7d37394f021e6bf1194cf"
   },
   "archive": "15e2f3114362bf5127e1adbef4c054b7e954b01ea48f361939e24c2eb30b7aba"
 }
