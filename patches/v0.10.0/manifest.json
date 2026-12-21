@@ -10,10 +10,20 @@
       "after": "456eaea1ce33493195898c8a38490ca03f9838ac257eae1ffcbeb5eb3a7f1d37",
       "part": "01-runtime"
     },
+    "include/basalt/core/expert_tier.hpp": {
+      "before": "398af11bcf5e568169d51df5bffe31572010d8e3abdb8fb988e7d7cba6933423",
+      "part": "09-single-miss-cpu",
+      "after": "6a0bc88fb8bb4af560858527ab4f0981be1bbbaf8d1bcd685cded9058e271b2e"
+    },
     "include/basalt/core/loader.hpp": {
       "before": "fc3c3134c0c32dfedf02d5ae706e0c8845db4eb19ae6cae8abbb5f3b0cab0cca",
       "after": "615a6b54ce6d19559cf6db100ad9cf32444caee23cbaa17cb11ea00508158d2e",
       "part": "01-runtime"
+    },
+    "include/basalt/core/single_miss_cpu.hpp": {
+      "before": null,
+      "part": "09-single-miss-cpu",
+      "after": "71408319d8a9778cf47af8a2f60c01b388bc723a4ab6082bb5b597999355b3f7"
     },
     "include/basalt/group61.hpp": {
       "before": null,
@@ -22,7 +32,7 @@
     },
     "include/basalt/model/adapter.hpp": {
       "before": "7ec3af4fb97dff394d8327875673151bddf14b1db2158d0b244ef9ec115ef6bf",
-      "after": "fdbcc820ba1483435479ea94b1e8325a0056184790298e5abc3d700a99b41f70",
+      "after": "d1d480e22c75f902316a5b96ccd7a9dd4c778dd66a3edb6d71fdac26c8d7df52",
       "part": "01-runtime"
     },
     "include/basalt/prefill/moe_mmq.hpp": {
@@ -45,10 +55,20 @@
       "after": "12ff7e34d3505013d91033c7a319b94453cf19f91f7d49e11a189e8899b990ce",
       "part": "07-cache-hints"
     },
+    "serve/engine/process.py": {
+      "before": "2a1a33d31b2244fbc0b91fd37a657c036137f7e86957b657ba802a26ff28dc62",
+      "after": "2ef4e08bda6f1014cdf3d9e90c7fad4e3b8d1c6047e91728c6013a0f35694f0c",
+      "part": "08-group-slots"
+    },
     "serve/engine/process_batch.py": {
       "before": "3fb8ae119186ae410a8c42f9ba609b156db1a9f1c60ed26c9d4aae0507ca8f7a",
       "after": "3df402cfa0fac230821b51d6aea88f3dd5005b428902f8e59c4be5dfad37e853",
       "part": "08-group-slots"
+    },
+    "serve/engine/process_run.py": {
+      "before": "699b5c8ae70f4956eb60a5b7a8a808347687f080fa414d614272e56973b299e2",
+      "after": "c1b08064a85a2f2c1483d97cbaf732b907fadfe9999f52db653b61eb4a0d4c8b",
+      "part": "07-cache-hints"
     },
     "serve/engine/process_slots.py": {
       "before": "95694716164adcb7b0ecb8e3ee627281011169bb8864487df262180fb781dbd2",
@@ -70,10 +90,20 @@
       "after": "05fe5d5912cce70c4cfd45672f46a1e3cba4decd862ec78153caf5f221005ef5",
       "part": "06-draft-metrics"
     },
+    "serve/tests/test_hint_epoch.py": {
+      "before": null,
+      "after": "0bf3f3c896d4539ad71de30ff0e9316e9889f5df2a11dd1f359043c73904e01c",
+      "part": "07-cache-hints"
+    },
     "src/core/expert_tier.cpp": {
       "before": "5c4b37341fbb9839ec6cb6160661aa30a7df5e50a68441c8edd34db0e521ed89",
-      "after": "a04097065c25585f8d7e5a7bc9cb86136cf22b554384dc4d444de4fdee85f915",
+      "after": "161777b1b51b2fa02d348b869ca8f6bef55b20f6a37892f0e43f95e1e1545e1d",
       "part": "04-compact"
+    },
+    "src/core/expert_tier_lookup.cpp": {
+      "before": "6510014a7967050cbd1919ec91394f7fa4273d32798d49ee27993b6ace63d3c4",
+      "part": "09-single-miss-cpu",
+      "after": "ee0f01cc08c2673931f512ff7aa37cafdbe46db74120f1933862cd2b115b8e9b"
     },
     "src/core/expert_tier_ram.cpp": {
       "before": "37514687f2a65e86b01feaa75993d8c2c8151f93e4a0fb08830586e413d27eb3",
@@ -84,6 +114,11 @@
       "before": "a56691771bbb62c78b70df5b9f172cccb70affb6d1580d4d86aafd8b11a28076",
       "after": "abab4dc2ed5f5c53c770ee4f47adeda857880c2bce77545b541a7bcddee3543d",
       "part": "04-compact"
+    },
+    "src/core/tier_reports.cpp": {
+      "before": "38607b5ee1478666ef59e425c01f40fac7075e22edc93c9028aacf154c126bca",
+      "part": "09-single-miss-cpu",
+      "after": "4570cd73aef4b34652e2b691fc2649c33a24030768111a7323be632939c204ba"
     },
     "src/kernels/cpu/nvfp4_avx512.cpp": {
       "before": "580c1d3be285f72a949b1594c9245595992ba1a5d73dcf3acad239bf77229226",
@@ -195,6 +230,11 @@
       "after": "c19d31aa2c473785315a0c946cb49012c360fb311126d88fc2560c2c6e7be05c",
       "part": "04-compact"
     },
+    "src/program/serve/console_stats.hpp": {
+      "before": "fde7c7336081bec8d0ee956b5b2e768ef064b585e984e8cba01d45b53f16f7bc",
+      "part": "09-single-miss-cpu",
+      "after": "6059d38b21d4dc2765c6e0769e801d8e4a851862ead40d56f6dcc975d87ce02a"
+    },
     "src/program/serve/prompt_handles.cpp": {
       "before": "4dc66be7bee5e71956c73388fdf88da1ad23ae9163ca947e417c156ee532bb36",
       "after": "8ad13859102a607c7f11ad0b68fc9706e0b698609bdb3ccb8ea3f8644ab0d248",
@@ -209,6 +249,11 @@
       "before": "21dfdc7e8452d6bf88f32b927cbfa61366d53f86bea6ebc5de0f8c28fbe2a41e",
       "after": "1d30d2b83e444e148fb47a44741b0b6b8c1bffd7de2ebc60941d3d4f19d3c472",
       "part": "01-runtime"
+    },
+    "src/program/serve/protocol.cpp": {
+      "before": "4ccaa70fe43e42469863558d48d605273fbc12349448888c461a041e0af8dade",
+      "after": "35c6569414de32d682f8eaf10e2a6fc872583f8f7b88903441447b3b1daf8b7a",
+      "part": "07-cache-hints"
     },
     "src/program/serve/request.hpp": {
       "before": "3cd77520916472c7b9ae954ebfe757830ae3b8b5944c7f1ef2ada843a442893f",
@@ -235,6 +280,11 @@
       "after": "1dccf6b624c067566a85a3ad9ed993a4d543509a7a7e74350a2bc18e0410bf8c",
       "part": "07-cache-hints"
     },
+    "src/program/serve/session_park.cpp": {
+      "before": "f0dbcc1e7bff37e6c477da46a724bba0e85e3cb7c766fadd56c5ee0a2e2b4721",
+      "part": "09-single-miss-cpu",
+      "after": "9d7b68d4edba3b7239a76db9a34ef7fada99572bde98be268e0a534728e1a4ef"
+    },
     "src/program/serve/session_request.cpp": {
       "before": "7fc5cc72bb1ee14b852ac9b4755e60d10ac3d394e72343be92a0551c27a671af",
       "after": "9ec48e6d5b96e4a794fb823b6eba0c04dea60961e51bf9f42720d0e1f4dc6f31",
@@ -254,26 +304,6 @@
       "before": "430bfb5270ceb12a9e68f787d362e84bd2d4b9c08fab04fecc83289e673d1c10",
       "after": "3f093838b69412ca5ce6bd6953328bde3328741eee4d42fa7e8225200e4174d0",
       "part": "01-runtime"
-    },
-    "src/program/serve/protocol.cpp": {
-      "before": "4ccaa70fe43e42469863558d48d605273fbc12349448888c461a041e0af8dade",
-      "after": "35c6569414de32d682f8eaf10e2a6fc872583f8f7b88903441447b3b1daf8b7a",
-      "part": "07-cache-hints"
-    },
-    "serve/engine/process_run.py": {
-      "before": "699b5c8ae70f4956eb60a5b7a8a808347687f080fa414d614272e56973b299e2",
-      "after": "c1b08064a85a2f2c1483d97cbaf732b907fadfe9999f52db653b61eb4a0d4c8b",
-      "part": "07-cache-hints"
-    },
-    "serve/tests/test_hint_epoch.py": {
-      "before": null,
-      "after": "0bf3f3c896d4539ad71de30ff0e9316e9889f5df2a11dd1f359043c73904e01c",
-      "part": "07-cache-hints"
-    },
-    "serve/engine/process.py": {
-      "before": "2a1a33d31b2244fbc0b91fd37a657c036137f7e86957b657ba802a26ff28dc62",
-      "after": "2ef4e08bda6f1014cdf3d9e90c7fad4e3b8d1c6047e91728c6013a0f35694f0c",
-      "part": "08-group-slots"
     }
   },
   "patches": {
@@ -284,7 +314,8 @@
     "05-prefill.patch": "273ec8a97d8289057622ac59b81268f1d7b0d683245f486ae48ace6a34f3bed8",
     "06-draft-metrics.patch": "60a8642dcb1b5446bb56f5f6d428ad705cb5ffa458e14a94fa093e7d3ef4abed",
     "07-cache-hints.patch": "f30f2d47f775e8a720bfdb9296e2fdae9190c124fdb7d37394f021e6bf1194cf",
-    "08-group-slots.patch": "15c7033e8986dc514cee990b6b5beaebe2c1584d6502a940e1ebf32bd1ace3eb"
+    "08-group-slots.patch": "15c7033e8986dc514cee990b6b5beaebe2c1584d6502a940e1ebf32bd1ace3eb",
+    "09-single-miss-cpu.patch": "66afc7edb084e628982372d3ae732910a19e66e83a55967391d9b93612a91810"
   },
   "archive": "15e2f3114362bf5127e1adbef4c054b7e954b01ea48f361939e24c2eb30b7aba"
 }

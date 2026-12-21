@@ -20,7 +20,8 @@ conf=json.loads(__import__("subprocess").check_output(["docker","compose","confi
 service=conf["services"]["heabsy"]
 assert service["ports"][0]["host_ip"]=="127.0.0.1"
 assert len(service["deploy"]["resources"]["reservations"]["devices"][0]["device_ids"])==1
-assert service["image"]=="deepseek-basalt:0.10.0-sm120-r14-source"
+assert service["image"]=="deepseek-basalt:0.10.0-sm120-r15-source"
+assert service["environment"]["BASALT_SINGLE_MISS_CPU"] in ("on","off")
 assert str(service["environment"]["BASALT_COHORT61"]) in ("0","1")
 tree = Path(Path(".build/runtime-source").read_text().strip())
 for name in ["process_slots.py", "process_batch.py", "hot_prefill.py"]:
@@ -43,6 +44,8 @@ if command -v c++ >/dev/null 2>&1; then
     c++ -std=c++20 -I"$(cat .build/runtime-source)/src" scripts/test_window.cpp -o "$exe"
     "$exe"
     c++ -std=c++20 -O2 -I"$(cat .build/runtime-source)/include" scripts/test_compact.cpp -o "$exe"
+    "$exe"
+    c++ -std=c++20 -O2 -I"$(cat .build/runtime-source)/include" -I"$(cat .build/runtime-source)/src" scripts/test_single_miss.cpp -o "$exe"
     "$exe"
 else
     echo "Skipped the scheduler test. It needs a C++20 compiler."

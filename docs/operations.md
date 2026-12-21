@@ -51,6 +51,41 @@ The original v1.0.6 commit was `04320e33fe9f93a34cba89de3df1bf374daf312b`. The u
 
 Use the [v1.0.8 upgrade procedure](#upgrade-to-v108). Keep your v1.0.5 image and record its exact checkout for rollback.
 
+## Upgrade to v1.0.9
+
+Use a clean checkout. Record the current revision and image ID and keep that image locally. Preserve the existing model, `.env`, key and cache directory. Build before draining traffic.
+
+```bash
+git status --short
+git rev-parse HEAD
+docker compose images heabsy
+git fetch --no-tags origin refs/tags/v1.0.9
+git switch --detach FETCH_HEAD
+bash scripts/check-v010.sh
+./build.sh
+docker compose config -q
+```
+
+Verify the selected GPU and resource limits before switching. The runtime image is `deepseek-basalt:0.10.0-sm120-r15-source`. After the last request finishes, run the following in the same project. Recreating the service loses in-memory conversation state.
+
+```bash
+./serve.sh start
+./serve.sh status
+docker compose logs --tail 200 heabsy | grep -E 'single_miss_cpu|decode_routes'
+```
+
+Check a known prompt and a cached follow-up. Read the [counters and limits](v1.0.9.md#monitoring). To turn off only this policy, set `BASALT_SINGLE_MISS_CPU=off` in `.env`, drain traffic and run `./serve.sh start`. Check for `single_miss_cpu=off` in the startup log. Remove the override or set `on` to enable it again.
+
+### Roll back from v1.0.9
+
+For a complete rollback to v1.0.8, drain traffic and confirm the local `r14-source` image is still available. Keep the same deployment directory and account. Use the revision you recorded if upgrading from a different version.
+
+```bash
+git switch --detach 4d37c18d7969592528a38b678d0b276234eb0a72
+./serve.sh start
+./serve.sh status
+```
+
 ## Upgrade to v1.0.8
 
 Start in a clean checkout. Record the current image ID, keep the old image, and retain your existing `.env`, key, model and cache directory. These commands assume the standard Compose project in this checkout. Finish active requests before switching. A restart loses in-memory conversation state.

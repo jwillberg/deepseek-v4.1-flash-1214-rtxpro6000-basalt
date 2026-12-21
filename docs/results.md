@@ -1,5 +1,7 @@
 # Reference runs and reproduction status
 
+[**v1.0.9 results**](v1.0.9.md) compare small expert misses on the CPU and GPU under one and four concurrent requests.
+
 [**v1.0.8 results**](v1.0.8.md) track how many requests joined a shared prefill and how many kept their prepared prefix, with a v1.0.7 control.
 
 [**v1.0.7 results**](v1.0.7.md) cover automatic eviction, manual clear, a surviving conversation and cold 100K PHP requests with one and four clients.

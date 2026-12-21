@@ -1,0 +1,199 @@
+--- /dev/null
++++ b/include/basalt/core/single_miss_cpu.hpp
+@@ -0,0 +1,25 @@
++#pragma once
++
++#include <cstdint>
++#include <cstring>
++
++namespace basalt::core::policy {
++
++inline bool single_miss_setting(const char* value, bool& enabled) {
++    if (!value || std::strcmp(value, "on") == 0) enabled = true;
++    else if (std::strcmp(value, "off") == 0) enabled = false;
++    else return false;
++    return true;
++}
++
++// The fetch planner has already picked and ranked the bus work. Only a
++// singleton batch can disappear without changing another group's plan.
++inline bool single_miss_cpu(bool enabled, int planned, int rows, int other, uint32_t& paired) {
++    if (!enabled || planned != 1 || rows < 1 || rows > 2 || other < 0 || (rows == 2 && other > 4))
++        return false;
++    // Keep the first paired observation in each block for bus calibration.
++    // A lone miss provides no CPU vs. bus comparison.
++    return other == 0 || (paired++ & 15u) != 0;
++}
++
++}  // namespace basalt::core::policy
+--- a/include/basalt/core/expert_tier.hpp
++++ b/include/basalt/core/expert_tier.hpp
+@@ -424,6 +424,7 @@
+     void report(const char* tag) const;
+     /// The routed experts so far: hits of the main card's slots, those plus the CPU's, a bus copy's or the second card's.
+     int64_t hits() const { return hits_; }
++    int64_t single_miss_jobs() const { return single_miss_jobs_; }
+     int64_t lookups() const { return hits_ + cpu_; }
+     int64_t offloaded() const { return fetched_ + peer_hits_; }
+     /// Of the CPU's, those read from the file.
+@@ -627,6 +628,9 @@
+     std::atomic<float> bus_share_[core::policy::kBusRegimes] = {{core::policy::kBusShareInit}, {core::policy::kBusShareInit}};
+     /// [bus_regime] paired CPU+bus observations the share has learned from (the fast ramp's first kBusShareFastObs).
+     std::atomic<uint32_t> bus_obs_[core::policy::kBusRegimes]{};
++    bool single_miss_enabled_ = false;
++    uint32_t single_miss_pairs_[core::policy::kBusRegimes]{};
++    int64_t single_miss_jobs_ = 0;
+     /// Multi-miss layers that sent every miss over the bus, counted to re-probe the split every 32nd one.
+     std::atomic<uint32_t> bus_probe_tick_{0};
+     std::atomic<bool> fetch_active_{false}; ///< the last fetch started bus copies; finish_cpu observes their events once
+--- a/src/core/expert_tier.cpp
++++ b/src/core/expert_tier.cpp
+@@ -1,4 +1,6 @@
+ #include "tight85.hpp"
++#include "basalt/core/single_miss_cpu.hpp"
++#include <cstdlib>
+ // src/core/expert_tier.cpp - the routed-expert tiers.
+ #include "basalt/core/device_copy.hpp"
+ #include "basalt/log.hpp"
+@@ -91,6 +93,13 @@
+     device_ = dev;
+     n_layers_ = s_.n_layers;
+     n_expert_ = s_.n_expert;
++    if (s_.name == std::string("deepseek41")) {
++        if (!policy::single_miss_setting(std::getenv("BASALT_SINGLE_MISS_CPU"), single_miss_enabled_)) {
++            err = "BASALT_SINGLE_MISS_CPU must be on or off";
++            return false;
++        }
++        basalt::log::info("basalt load", "single_miss_cpu=%s", single_miss_enabled_ ? "on" : "off");
++    }
+     const bool packed85 = tight85::enabled() && s_.name == std::string("deepseek41");
+     if (packed85) {
+         for (const auto& layer : s_.layers)
+--- a/src/core/expert_tier_lookup.cpp
++++ b/src/core/expert_tier_lookup.cpp
+@@ -1,6 +1,7 @@
+ // src/core/expert_tier_lookup.cpp - the routed-expert tiers' work of a token: the landing of the copies in flight, the
+ // lookup of a layer's picks, the CPU rows, and the claims, fetches and promotions of copies.
+ #include "basalt/core/expert_tier.hpp"
++#include "basalt/core/single_miss_cpu.hpp"
+ 
+ #include "basalt/kernels/cpu/exl3_cpu.hpp"
+ #include "basalt/log.hpp"
+@@ -765,6 +766,18 @@
+                                ? true
+                                : (single_miss_scratch ? (lk.again[i] && earns_slot(i))
+                                                       : (!protect_lru || earns_slot(i)));
++        // left was decremented above. No fetch side effects have run at idx 0.
++        if (idx == 0 && start && !use && !pc && !per_exp && use_scratch &&
++            n_layers_ == 40 && n_expert_ == 384 && !nf && lk.host[i] && !lk.reading[i] &&
++            policy::single_miss_cpu(single_miss_enabled_, left + 1, start[i + 1] - start[i],
++                                    np - 1, single_miss_pairs_[regime])) {
++            // Keep the host pointer for this window. Repeats use promote()
++            // after the CPU join. First admissions still copy in the background.
++            if (admit && !lk.again[i])
++                claim(layer, lk.experts[i], lk.host[i], copy_stream_, false, false, /*later=*/true);
++            ++single_miss_jobs_;
++            return 0;
++        }
+         if (far > 0 && pc->scratch_fits(e_bytes)) {
+             if (admit) {
+                 const int32_t slot = claim(layer, lk.experts[i], lk.host[i], copy_stream_, false, false, /*later=*/true);
+--- a/include/basalt/model/adapter.hpp
++++ b/include/basalt/model/adapter.hpp
+@@ -452,7 +452,7 @@
+     /// The routed experts of decode so far: `lookups` the main card or the CPU served, `hits` the main card's share of
+     /// those, `offloaded` what a bus copy or another card served, `files` those of `lookups`
+     /// read from the file.
+-    struct ExpertCounts { int64_t hits = 0, lookups = 0, offloaded = 0, files = 0; };
++    struct ExpertCounts { int64_t hits = 0, lookups = 0, offloaded = 0, files = 0, single_miss_jobs = 0; };
+     virtual ExpertCounts expert_counts() const { return {}; }
+     /// The experts each GPU holds now (CUDA ordinal, slots, their VRAM bytes); empty without routed experts.
+     struct CardExperts { int device = 0; int64_t slots = 0; uint64_t bytes = 0; };
+--- a/src/core/tier_reports.cpp
++++ b/src/core/tier_reports.cpp
+@@ -14,6 +14,7 @@
+         n.lookups += t->lookups();
+         n.offloaded += t->offloaded();
+         n.files += t->file_lookups();
++        n.single_miss_jobs += t->single_miss_jobs();
+     }
+     return n;
+ }
+--- a/src/program/serve/session_park.cpp
++++ b/src/program/serve/session_park.cpp
+@@ -280,7 +280,7 @@
+ 
+ LookupCounts SessionRuntime::lookup_counts() {
+     const basalt::model::ModelSession::ExpertCounts c = sessions_[0]->expert_counts();
+-    return {c.hits, c.lookups, c.offloaded, c.files};
++    return {c.hits, c.lookups, c.offloaded, c.files, c.single_miss_jobs};
+ }
+ 
+ }  // namespace basalt::program::serve
+--- a/src/program/serve/console_stats.hpp
++++ b/src/program/serve/console_stats.hpp
+@@ -17,6 +17,8 @@
+ // several slots share (a batch round) counts its lookups for each of them.
+ #pragma once
+ 
++#include "basalt/log.hpp"
++
+ #include <chrono>
+ #include <cstdint>
+ #include <string>
+@@ -26,7 +28,7 @@
+ 
+ /// The model's expert counts so far (ModelSession::ExpertCounts' fields).
+ struct LookupCounts {
+-    int64_t hits = 0, lookups = 0, offloaded = 0, files = 0;
++    int64_t hits = 0, lookups = 0, offloaded = 0, files = 0, single_miss_jobs = 0;
+ };
+ 
+ struct SlotTally {
+@@ -74,7 +76,18 @@
+     /// It ended: the lookups since lookups_begin go to every slot that had a window in it.
+     void lookups_end(const LookupCounts& c) {
+         const LookupCounts d{c.hits - look0_.hits, c.lookups - look0_.lookups, c.offloaded - look0_.offloaded,
+-                             c.files - look0_.files};
++                             c.files - look0_.files, c.single_miss_jobs - look0_.single_miss_jobs};
++        // Count a shared round once, before its counters fan out to each slot.
++        const auto groups = d.lookups + d.offloaded;
++        if (!round_.empty() && groups > 0) {
++            const size_t active = round_.size();
++            if (active != clients_) flush_routes();
++            clients_ = active;
++            hits_ += d.hits;
++            groups_ += groups;
++            moved_ += d.single_miss_jobs;
++            if (++rounds_ == 50) flush_routes();
++        }
+         for (const int b : round_) {
+             LookupCounts& l = at(b).look;
+             l.hits += d.hits;
+@@ -87,6 +100,7 @@
+     }
+     /// Whether the lines are due now (half a second since the last ones), or `force`d.
+     bool due(Clock::time_point now, bool force) {
++        if (force) flush_routes();
+         if (!on) return false;
+         if (!force && std::chrono::duration<double>(now - last_).count() < kEverySeconds) return false;
+         last_ = now;
+@@ -124,6 +138,18 @@
+     }
+ 
+ private:
++    size_t clients_ = 0;
++    int rounds_ = 0;
++    int64_t hits_ = 0, groups_ = 0, moved_ = 0;
++    void flush_routes() {
++        if (groups_ > 0)
++            basalt::log::info("basalt serve",
++                              "decode_routes clients=%zu rounds=%d hits=%lld groups=%lld gpu_hit_pct=%.3f single_miss_cpu_jobs=%lld",
++                              clients_, rounds_, (long long) hits_, (long long) groups_,
++                              100.0 * (double) hits_ / (double) groups_, (long long) moved_);
++        rounds_ = 0;
++        hits_ = groups_ = moved_ = 0;
++    }
+     SlotTally& at(int slot) {
+         if (slot < 0) slot = 0;
+         if ((size_t) slot >= tally_.size()) tally_.resize((size_t) slot + 1);

@@ -4,11 +4,15 @@ Run the Heabsy 1214 NVFP4 checkpoint with a DSpark drafter, a patched [Basalt v0
 
 **Reference deployment** · 96 GB VRAM · 512 GiB host RAM · 4 active slots · up to 1,048,576 tokens per slot · 32 parked conversations sharing 8 GiB of RAM.
 
+**[v1.0.9](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.9)** can compute a small missing expert on the CPU while the GPU processes the rest of the layer. With one 100K PHP request and thinking enabled, mean generation rose from **121.9 to 132.4 tokens/s** in three paired trials at the default worker settings. Four concurrent clients showed no consistent gain. Both arms passed 270/270 core checks. Extra checks dropped from 115/150 to 110/150. [Timing, quality and limits](docs/v1.0.9.md) · [Per-pair data](docs/results-v1.0.9.csv).
+
+Set `BASALT_SINGLE_MISS_CPU=off` and recreate the container to restore the previous routing policy. The existing model pack works unchanged.
+
 **[v1.0.8](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.8)** keeps a prepared prompt in its assigned slot until its request starts. Previously, a competing request could take the slot and force the server to read the same input again. The [GPU comparison](docs/v1.0.8.md) showed six short groups on each build. The new scheduler kept **12/12 prepared prefixes**, up from 10/12. The two affected batches started streaming to all clients about **2.35 s earlier**. Grouping can still be deferred when the slot or KV queue is backed up.
 
 One cold 100K PHP prompt took **16.47 s** to read. Four concurrent clients received their first reasoning tokens in **16.5–76.5 s** and produced **180.8 tokens/s combined** while all four were generating. The five programs passed 45/45 core checks and 20/25 extra checks. All five missed the standalone NUL case. These are measurements from one run with thinking enabled. The fix targets redundant input work. [Results and limitations](docs/v1.0.8.md#cold-php-workload).
 
-**Running v1.0.5, v1.0.6 or v1.0.7?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-to-v108). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all eight patches before compiling.
+**Running v1.0.5 through v1.0.8?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-to-v109). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all eight patches before compiling.
 
 <details>
 <summary>Earlier releases</summary>
