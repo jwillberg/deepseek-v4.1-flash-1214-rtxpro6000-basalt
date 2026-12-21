@@ -1,0 +1,261 @@
+--- a/serve/util/logbuf.py
++++ b/serve/util/logbuf.py
+@@ -4,6 +4,7 @@
+ import collections
+ import os
+ import re
++import sys
+ import threading
+ import time
+ import uuid
+@@ -15,6 +16,16 @@
+ MAX_LINE = 2000
+ ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+ SERVER_PREFIX = "[server] "
++
++_line_lock = threading.Lock()
++
++
++def server_line(line: str) -> None:
++    """Keep a request message and its newline together across slots and both TeeStream sinks."""
++    with _line_lock:
++        out = sys.stdout
++        out.write(line + "\n")
++        out.flush()
+ 
+ 
+ class LogBuffer:
+--- a/serve/service_core.py
++++ b/serve/service_core.py
+@@ -8,7 +8,7 @@
+ from serve.engine.mock import Engine
+ from serve.frontend import LITERAL_TAGS, ChatTemplate
+ from serve.prompt import CTX_SLACK
+-from serve.util.logbuf import LogBuffer
++from serve.util.logbuf import LogBuffer, server_line
+ from serve.security import LOOPBACK_NAMES
+ from serve.util.lazy import Lazy
+ from serve.models import Dialect, dialect_for
+@@ -183,7 +183,7 @@
+ 
+ def _refuse_images(why: str):
+     """A request refused for its images: the client gets the 400, the log says why."""
+-    print(f"[server] error: {why}", flush=True)
++    server_line(f"[server] error: {why}")
+     raise ValueError(why)
+ 
+ 
+@@ -447,7 +447,7 @@
+         except OSError as e:
+             if not self._totals_broken:
+                 self._totals_broken = True
+-                print(f"[server] warning: could not write totals to {self.totals_path}: {e}", flush=True)
++                server_line(f"[server] warning: could not write totals to {self.totals_path}: {e}")
+ 
+     def reasoning_budget(self, req, *, use_default: bool = True) -> int | None:
+         """The request's thinking budget in tokens, or None (0 or less: none); ValueError for a non-integer.
+@@ -525,7 +525,6 @@
+         if self.wrap_up_fits(max_new):
+             room -= self.wrap_up_cost()
+         if budget is None or budget > room:
+-            print(f"[server] thinking budget {room} tokens, output cap {max_new} (answer-room {self.answer_room})",
+-                  flush=True)
++            server_line(f"[server] thinking budget {room} tokens, output cap {max_new} (answer-room {self.answer_room})")
+             return room
+         return budget
+--- a/serve/service_prompt.py
++++ b/serve/service_prompt.py
+@@ -10,6 +10,7 @@
+ from serve.engine.image_source import USAGE as IMAGE_USAGE, VIDEO as VIDEO_KIND, ImageRefused
+ from serve.engine.vision import IMAGE_WAITING_BYTES, VIDEO_REQUEST_BYTES
+ from serve.service_core import EFFORT_TEXT, LIVE_EVERY_S, LIVE_MIN_S, READ_PRINT_EVERY, _refuse_images, slot_tag
++from serve.util.logbuf import server_line
+ 
+ 
+ def continued_reply(messages, thinking: bool) -> tuple[list, str]:
+@@ -431,7 +432,7 @@
+             # the engine's average over the tokens it read for this request (a reused prefix is not in it)
+             pp = getattr(self.engine, "prefill_tok_s_mean", None) if pr and pr[1] else None
+             speed = f" {pp:.0f}t/s" if pp and pp > 0 else ""
+-            print(f"[server] {slot_tag(slot)} read  pp={done}{speed} {now - started:.0f}s", flush=True)
++            server_line(f"[server] {slot_tag(slot)} read  pp={done}{speed} {now - started:.0f}s")
+         else:
+             with self.live_lock:
+                 due = now - self.live_at >= LIVE_EVERY_S
+@@ -439,7 +440,7 @@
+                     self.live_at = now
+             line = self.live_line(now) if due else None
+             if line:
+-                print(line, flush=True)
++                server_line(line)
+         return now
+ 
+     def _encode_media(self, media, images, videos, image_access) -> list:
+@@ -463,10 +464,10 @@
+                         raise ValueError(f"the request's videos are larger than {VIDEO_REQUEST_BYTES >> 20} MiB")
+                     datas.append(data)
+         except ImageRefused as e:
+-            print(f"[server] error: {e.log_line}", flush=True)
++            server_line(f"[server] error: {e.log_line}")
+             raise
+         except ValueError as e:
+-            print(f"[server] error: {e}", flush=True)
++            server_line(f"[server] error: {e}")
+             raise
+         held = sum(len(d) for d in {id(d): d for d in datas}.values())
+         with self.images_lock:
+@@ -489,12 +490,12 @@
+                         self.embeddings.path, results = self.vision.encode_media(jobs)
+                     ms = (time.monotonic() - started) * 1000
+                 except ValueError as e:                 # a refused image or video: the client gets the 400, the log says why
+-                    print(f"[server] error: {e}", flush=True)
++                    server_line(f"[server] error: {e}")
+                     raise
+         finally:
+             with self.images_lock:
+                 self.images_waiting -= held
+         tokens = sum(r for r in results if isinstance(r, int))
+-        print(f"[server] images={len(images)} videos={len(videos)} image_tokens={tokens} "
+-              f"vision_mode={self.vision.mode} media_ms={ms:.1f}", flush=True)
++        server_line(f"[server] images={len(images)} videos={len(videos)} image_tokens={tokens} "
++                    f"vision_mode={self.vision.mode} media_ms={ms:.1f}")
+         return results
+--- a/serve/service_finish.py
++++ b/serve/service_finish.py
+@@ -5,6 +5,7 @@
+ import time
+ 
+ from serve.service_core import done_line, prompt_tokens_seen, request_timings
++from serve.util.logbuf import server_line
+ 
+ 
+ class ServiceFinish:
+@@ -66,11 +67,10 @@
+                     admitted=admitted, kv_refused=kv_refused,
+                 )
+                 if cut_thinking:
+-                    print("[server] warning: max tokens reached while thinking, no answer "
+-                          "(set reasoning_budget_tokens, or start with --reasoning-budget-tokens)",
+-                          flush=True)
++                    server_line("[server] warning: max tokens reached while thinking, no answer "
++                                "(set reasoning_budget_tokens, or start with --reasoning-budget-tokens)")
+                 if raw_ids:
+-                    print(f"[server] raw: {self.tok.decode(raw_ids)!r}", flush=True)
++                    server_line(f"[server] raw: {self.tok.decode(raw_ids)!r}")
+             st["busy"] = False
+             st.pop("tail", None)                     # drop the tail once done
+             st.pop("tool", None)
+@@ -151,6 +151,6 @@
+         self.last_request_at = time.time()
+         now = time.time()
+         rate = n / max(1e-6, now - ft) if ft else 0.0
+-        print(done_line(self._slot_of(st), seen, n, finish, cancel.is_set(), timings, ttft, rate,
+-                        dl, hit_rate, pcie_share, ssd_share), flush=True)
++        server_line(done_line(self._slot_of(st), seen, n, finish, cancel.is_set(), timings, ttft, rate,
++                              dl, hit_rate, pcie_share, ssd_share))
+         return timings
+--- a/serve/service_think.py
++++ b/serve/service_think.py
+@@ -3,6 +3,7 @@
+ 
+ from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY
+ from serve.prompt import CTX_SLACK, overflow_error
++from serve.util.logbuf import server_line
+ 
+ 
+ def phase_sampling(sampling, thinking: bool, in_thinking: bool):
+@@ -108,7 +109,7 @@
+             force = None
+             if room_left - len(extra) < 1:
+                 return extra, close_n, force, "stop"
+-            print("[server] the model ended while thinking, closing it for an answer", flush=True)
++            server_line("[server] the model ended while thinking, closing it for an answer")
+         elif wrap:
+             close = self.dialect.reasoning_close if looped or asked else \
+                 (self.wrap_up_text() or self.dialect.reasoning_close)
+@@ -127,13 +128,13 @@
+             if room_left - len(extra) < 1:
+                 return extra, close_n, force, "room"        # no room to answer: "length"
+             if asked:
+-                print(f"[server] answer now: closing the thinking after {thinking_n} tokens", flush=True)
++                server_line(f"[server] answer now: closing the thinking after {thinking_n} tokens")
+             elif looped:
+-                print(f"[server] thinking {loop_reason or f'repeated one token {run_n} times'}, ending it", flush=True)
++                server_line(f"[server] thinking {loop_reason or f'repeated one token {run_n} times'}, ending it")
+             elif reopened:
+-                print(f"[server] thinking reopened after {thinking_n} tokens with no answer or call, closing it and forcing a call", flush=True)
++                server_line(f"[server] thinking reopened after {thinking_n} tokens with no answer or call, closing it and forcing a call")
+             else:
+-                print(f"[server] thinking budget reached ({thought} tokens), wrapping up", flush=True)
++                server_line(f"[server] thinking budget reached ({thought} tokens), wrapping up")
+         elif resumed:
+             extra = []
+         elif quoted:
+@@ -141,7 +142,7 @@
+             extra = self.tok.encode(marker, parse_special=False)
+             if room_left - len(extra) < 1:
+                 return extra, close_n, force, "stop"
+-            print(f"[server] the answer ended inside a quote, continuing after {marker}", flush=True)
++            server_line(f"[server] the answer ended inside a quote, continuing after {marker}")
+         else:
+             # the thinking closed itself: the call opens after the blank line the template puts
+             # before a call (or after closing an open block on a block-structured dialect)
+--- /dev/null
++++ b/serve/tests/test_parallel_log.py
+@@ -0,0 +1,56 @@
++"""Concurrent request logging on the console and in the server's log buffer."""
++import io
++import threading
++import unittest
++from concurrent.futures import ThreadPoolExecutor
++from contextlib import redirect_stdout
++from types import SimpleNamespace
++from unittest.mock import patch
++
++from serve.service_core import ServiceCore
++from serve.service_prompt import ServicePrompt
++from serve.util.logbuf import LogBuffer, TeeStream
++
++
++class ParallelLog(unittest.TestCase):
++    def test_budget_and_read_lines_remain_separate(self):
++        class Service(ServiceCore, ServicePrompt):
++            def __init__(self):
++                self.answer_room = "auto"
++                self.reasoning_wrap_up_mode = "bare"
++                self.engine = SimpleNamespace(progress=(100029, 100030), prefill_tok_s_mean=6057)
++                self.status_lock = threading.Lock()
++
++            def _slot_of(self, st):
++                return st["slot"]
++
++        class Interleaved(TeeStream):
++            """Reproduce a switch between print's body and trailing newline."""
++            def write(self, text):
++                size = super().write(text)
++                if text.startswith("[server]") and not text.endswith("\n"):
++                    gap.wait(timeout=3)
++                return size
++
++        svc = Service()
++        budget = "[server] thinking budget 1024 tokens, output cap 1536 (answer-room auto)"
++        read = "[server] s{} read  pp=100029/100030 6057t/s 60s"
++        for tasks in ("bbbb", "rrrr", "brbr"):
++            gap = threading.Barrier(4)
++            start = threading.Barrier(4)
++            out, log = io.StringIO(), LogBuffer()
++
++            def send(i):
++                start.wait(timeout=3)
++                if tasks[i] == "b":
++                    return svc.answer_budget({}, 1536, None)
++                return svc._progress(0, st={"slot": i, "started": 90})
++
++            with self.subTest(tasks=tasks), patch("serve.service_prompt.time.time", return_value=150):
++                with redirect_stdout(Interleaved(out, log, "srv")), ThreadPoolExecutor(4) as pool:
++                    self.assertEqual(list(pool.map(send, range(4))), [1024 if t == "b" else 150 for t in tasks])
++                expected = [budget if t == "b" else read.format(i+1) for i, t in enumerate(tasks)]
++                self.assertCountEqual(out.getvalue().splitlines(keepends=True), [s + "\n" for s in expected])
++                self.assertEqual([x["msg"] for x in log.since()[0]],
++                                 [s.removeprefix("[server] ") for s in out.getvalue().splitlines()])
++

@@ -4,18 +4,24 @@ Run the Heabsy 1214 NVFP4 checkpoint with a DSpark drafter, a patched [Basalt v0
 
 **Reference deployment** · 96 GB VRAM · 512 GiB host RAM · 4 active slots · up to 1,048,576 tokens per slot · 32 parked conversations sharing 8 GiB of RAM.
 
-**[v1.0.9](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.9)** can compute a small missing expert on the CPU while the GPU processes the rest of the layer. With one 100K PHP request and thinking enabled, mean generation rose from **121.9 to 132.4 tokens/s** in three paired trials at the default worker settings. Four concurrent clients showed no consistent gain. Both arms passed 270/270 core checks. Extra checks dropped from 115/150 to 110/150. [Timing, quality and limits](docs/v1.0.9.md) · [Per-pair data](docs/results-v1.0.9.csv).
+**[v1.0.10](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.10)** defaults to **44 CPU workers and a 52-vCPU quota** for four concurrent clients on the 64-vCPU reference host. Concurrent request logs now keep each message on its own line. The model, DSpark and expert routing policy are unchanged.
+
+In one fixed-settings comparison with four 100K PHP prompts and thinking enabled, combined generation rose from **179.1 to 198.2 tokens/s** while all four clients were generating. Matching the mix of verification row counts put the gain at **4.0%**. The second batch produced longer answers and finished 1.85 seconds later. CPU time per output token rose about 40%. Both batches passed 36/36 core and 15/20 extra checks. [Measurements and limitations](docs/v1.0.10.md) · [Results CSV](docs/results-v1.0.10.csv).
+
+Existing `.env` files keep their settings. To adopt the new profile, set `WORKERS=44` and `CPU_LIMIT=52` before recreating the service. For less CPU demand, keep `WORKERS=28` and `CPU_LIMIT=36`.
+
+**Running v1.0.5 through v1.0.9?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-to-v1010). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all ten patches before compiling.
+
+<details>
+<summary>Earlier releases</summary>
+
+**[v1.0.9](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.9)** can compute a small missing expert on the CPU while the GPU processes the rest of the layer. With one 100K PHP request and thinking enabled, mean generation rose from **121.9 to 132.4 tokens/s** in three paired trials with 28 CPU workers and a 36-vCPU quota. Four concurrent clients showed no consistent gain. Both arms passed 270/270 core checks. Extra checks dropped from 115/150 to 110/150. [Timing, quality and limits](docs/v1.0.9.md) · [Per-pair data](docs/results-v1.0.9.csv).
 
 Set `BASALT_SINGLE_MISS_CPU=off` and recreate the container to restore the previous routing policy. The existing model pack works unchanged.
 
 **[v1.0.8](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.8)** keeps a prepared prompt in its assigned slot until its request starts. Previously, a competing request could take the slot and force the server to read the same input again. The [GPU comparison](docs/v1.0.8.md) showed six short groups on each build. The new scheduler kept **12/12 prepared prefixes**, up from 10/12. The two affected batches started streaming to all clients about **2.35 s earlier**. Grouping can still be deferred when the slot or KV queue is backed up.
 
 One cold 100K PHP prompt took **16.47 s** to read. Four concurrent clients received their first reasoning tokens in **16.5–76.5 s** and produced **180.8 tokens/s combined** while all four were generating. The five programs passed 45/45 core checks and 20/25 extra checks. All five missed the standalone NUL case. These are measurements from one run with thinking enabled. The fix targets redundant input work. [Results and limitations](docs/v1.0.8.md#cold-php-workload).
-
-**Running v1.0.5 through v1.0.8?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-to-v109). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all eight patches before compiling.
-
-<details>
-<summary>Earlier releases</summary>
 
 **[v1.0.7](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.7)** fixes stale queue priority after a conversation cache clear or automatic eviction. The scheduler drops old estimates. Conversations still in the cache can reuse their actual prefix. In the [GPU test](docs/v1.0.7.md), an evicted prompt reused zero tokens and a surviving prompt reused 11,824 of 11,825 tokens. Its first output arrived in 22 ms.
 
@@ -44,7 +50,7 @@ The five generated PHP programs passed 45/45 core checks and 17/25 additional ch
 | Resource | Reference and planning guidance |
 |---|---|
 | GPU | One NVIDIA RTX PRO 6000 Blackwell Server Edition, SM120, 96 GB. Start with the card free. Older RTX 6000 and RTX 6000 Ada cards differ. |
-| Host | Linux x86-64, 64 vCPUs on the reference host. Use a high-bandwidth CPU with AVX-512, populated memory channels and a fast PCIe link. The container has a 36 CPU quota and 28 pool workers. |
+| Host | Linux x86-64, 64 vCPUs on the reference host. Use a high-bandwidth CPU with AVX-512, populated memory channels and a fast PCIe link. Defaults are 44 workers and a 52-vCPU quota. Adjust both to fit the host. |
 | **Minimum RAM (estimated)** | **384 GiB** for a dedicated DeepSeek inference host. Untested at this capacity. See [memory checks](docs/operations.md#host-memory). |
 | **Recommended RAM** | **512 GiB**. Budget separately for other models and services. |
 | **Measured RAM usage** | **310.5 GiB** container peak in the v1.0.8 trial, 309.2 GiB in v1.0.7. The earlier reference used 334.7 GiB in one observation. The container limit remains 372 GiB. Usage varies with workload. |
@@ -112,6 +118,7 @@ The second command sends a synthetic prefix and a follow-up. It measures streami
 - [Long prompt processing](patches/v0.10.0/05-prefill.patch) with intermediate checkpoints, 16K pairing and a lower-memory fallback.
 - [Draft accounting](patches/v0.10.0/06-draft-metrics.patch) and [cache eviction handling](patches/v0.10.0/07-cache-hints.patch).
 - [Prepared slot reservations](patches/v0.10.0/08-group-slots.patch) and [concurrent admission tests](scripts/test_group_threads.py).
+- [Small expert misses on the CPU](patches/v0.10.0/09-single-miss-cpu.patch) and [concurrent request logging](patches/v0.10.0/10-request-log.patch).
 - [Compose service](compose.yaml), [model preparation](docs/models.md), [reference hashes](reference.json), [44-shard manifest](shards.json) and [smoke test](bench/check.py).
 - [Reproduction status](docs/results.md). Rebuilding the complete model requires additional downloads and substantial disk I/O.
 

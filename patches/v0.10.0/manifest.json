@@ -80,10 +80,25 @@
       "after": "ecd7e45786bd0d106afa6cfc6715f33b7389191fd3f8ae4cc2032b47625ff07d",
       "part": "06-draft-metrics"
     },
+    "serve/service_core.py": {
+      "before": "f6d9e5c1457e4540dbd2a4e2129f3d501264e22d55f96e0a43365344536c5a59",
+      "after": "841e6740de5969b6395be5f8b78dda7d12bcd14dd33fb5857182d8217fef7c4f",
+      "part": "10-request-log"
+    },
     "serve/service_finish.py": {
       "before": "911c4c7c39bb0f4338ae7289dff13aa56986cca7e8b9f27acb488f69548d07e8",
-      "after": "0611174c97d9abe4e56ec5d5d55b36f3cfc2d8d20eb8f05eaacb0eb2b822ac25",
+      "after": "e2b2eb06a19f22c132b6de3c8ea455eb5bebe5d97a49e9a1f3e946718b06c290",
       "part": "06-draft-metrics"
+    },
+    "serve/service_prompt.py": {
+      "before": "16bfcf6001bc958865420df3cac15ffef8a4aa2ff1a108593838ab5459452b98",
+      "after": "17d4d13e90453d85bf0d2df4c8b4398483051106a4e63bd6d3d510d04d94dfcb",
+      "part": "10-request-log"
+    },
+    "serve/service_think.py": {
+      "before": "4ca79b5876278606f583ee62497515597235d12ea5bb76e4c956a8cfac14a84c",
+      "after": "e700c1dcbc2e3b3850af0f9b14a810cc3e61ad88a98e8ad401e26dfb7142a9ea",
+      "part": "10-request-log"
     },
     "serve/tests/test_draft_counts.py": {
       "before": null,
@@ -94,6 +109,16 @@
       "before": null,
       "after": "0bf3f3c896d4539ad71de30ff0e9316e9889f5df2a11dd1f359043c73904e01c",
       "part": "07-cache-hints"
+    },
+    "serve/tests/test_parallel_log.py": {
+      "before": null,
+      "after": "9b75e01f80d30e516c34d638122b2de258eb2f7092eb95aa6146046372b4bed2",
+      "part": "10-request-log"
+    },
+    "serve/util/logbuf.py": {
+      "before": "44a33bcab8c7f46aba377dbb5ea55111a40c545cc3bab5f4f548d8dafa7a3526",
+      "after": "9c5a542f9371d7515bc32fbed8a86b06dcdd664f44e633f668299a7eeff85565",
+      "part": "10-request-log"
     },
     "src/core/expert_tier.cpp": {
       "before": "5c4b37341fbb9839ec6cb6160661aa30a7df5e50a68441c8edd34db0e521ed89",
@@ -315,7 +340,8 @@
     "06-draft-metrics.patch": "60a8642dcb1b5446bb56f5f6d428ad705cb5ffa458e14a94fa093e7d3ef4abed",
     "07-cache-hints.patch": "f30f2d47f775e8a720bfdb9296e2fdae9190c124fdb7d37394f021e6bf1194cf",
     "08-group-slots.patch": "15c7033e8986dc514cee990b6b5beaebe2c1584d6502a940e1ebf32bd1ace3eb",
-    "09-single-miss-cpu.patch": "66afc7edb084e628982372d3ae732910a19e66e83a55967391d9b93612a91810"
+    "09-single-miss-cpu.patch": "66afc7edb084e628982372d3ae732910a19e66e83a55967391d9b93612a91810",
+    "10-request-log.patch": "5f5d509b8258d243fc19c1e39fc9a6b4bdbed25757c5988aa578a9238dc76848"
   },
   "archive": "15e2f3114362bf5127e1adbef4c054b7e954b01ea48f361939e24c2eb30b7aba"
 }

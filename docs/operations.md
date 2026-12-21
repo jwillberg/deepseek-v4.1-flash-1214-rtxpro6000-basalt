@@ -51,6 +51,50 @@ The original v1.0.6 commit was `04320e33fe9f93a34cba89de3df1bf374daf312b`. The u
 
 Use the [v1.0.8 upgrade procedure](#upgrade-to-v108). Keep your v1.0.5 image and record its exact checkout for rollback.
 
+## Upgrade to v1.0.10
+
+Keep the existing model, secrets, cache directory and `.env`. Record the current revision, image ID, `WORKERS` and `CPU_LIMIT` for rollback. Use a clean checkout and keep the previous image locally.
+
+```bash
+git status --short
+git rev-parse HEAD
+docker compose images heabsy
+git fetch --no-tags origin refs/tags/v1.0.10
+git switch --detach FETCH_HEAD
+bash scripts/check-v010.sh
+./build.sh
+```
+
+The build produces `deepseek-basalt:0.10.0-sm120-r16-source`. Compose reads existing overrides first. For the tested 64-vCPU host, edit the two entries in `.env` or remove both to inherit the new defaults. Check for exported shell overrides too.
+
+```dotenv
+WORKERS=44
+CPU_LIMIT=52
+```
+
+The worker count is fixed for the process at all client counts. The quota caps total CPU time across the service. It does not reserve 52 cores. On a smaller or shared host, consider keeping 28/36. Check CPU use, throttling and latency for other workloads. See the [four-client comparison](v1.0.10.md).
+
+Check the resolved GPU, model path, quota and `--pool-workers` with `docker compose config`. Drain active requests before switching. Recreating the service clears in-memory conversation state.
+
+```bash
+docker compose config -q
+./serve.sh start
+./serve.sh status
+docker compose logs --tail 200 heabsy | grep -E 'CPU pool|single_miss_cpu|decode_routes'
+```
+
+Verify a known prompt and cached follow-up. Check that parallel requests produce separate budget, read and completion lines.
+
+### Roll back from v1.0.10
+
+To keep the logging fix with the previous CPU settings, set `WORKERS=28` and `CPU_LIMIT=36` and recreate the service after draining it. For a full rollback, restore the original settings and switch to the recorded revision with its matching local image. For v1.0.9 the image suffix is `r15-source`.
+
+```bash
+git switch --detach 5254f2ebb16e26514d0651ab11f12ea315f00e00
+./serve.sh start
+./serve.sh status
+```
+
 ## Upgrade to v1.0.9
 
 Use a clean checkout. Record the current revision and image ID and keep that image locally. Preserve the existing model, `.env`, key and cache directory. Build before draining traffic.
