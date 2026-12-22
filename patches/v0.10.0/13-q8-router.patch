@@ -1,0 +1,224 @@
+--- a/src/kernels/cuda/native_mmvq.cu
++++ b/src/kernels/cuda/native_mmvq.cu
+@@ -55,6 +55,7 @@
+ #include "native_mmvq_small.cuh"
+ #include "native_mmvq_multi.cuh"
+ #include "native_mmvq_staged.cuh"
++#include "basalt/kernels/q8_dispatch.hpp"
+ #include "native_mmvq_iq4xs_mma.cuh"
+ #include "native_mmvq_q80_mma.cuh"
+ 
+@@ -414,7 +415,7 @@
+         validate_pointer(seg.x[i]);
+         validate_pointer(seg.y[i]);
+         if (seg.n_out[i] <= 0) throw std::invalid_argument("native MMVQ requires n_out > 0");
+-        const bool m = ncols >= 4 && mmvq_mma_sms() != 0 && ncols >= (seg.n_out[i] >= 65536 ? 4 : 7);
++        const bool m = ncols >= 4 && mmvq_mma_sms() != 0 && ncols >= (seg.n_out[i] >= 65536 ? 4 : 7) && !basalt::q8_dispatch::narrow(seg.n_out[i], mmvq_mma_sms());
+         if (i == 0) mma = m;
+         else if (m != mma) return separate();
+     }
+--- a/src/kernels/cuda/native_mmvq_q80_mma.cuh
++++ b/src/kernels/cuda/native_mmvq_q80_mma.cuh
+@@ -28,6 +28,7 @@
+ 
+ #pragma once
+ 
++#include "basalt/kernels/q8_dispatch.hpp"
+ #include "native_mmvq_iq4xs_mma.cuh"
+ #include "native_mmvq_staged.cuh"
+ 
+@@ -221,7 +222,7 @@
+ bool launch_q80_mma(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, cudaStream_t s) {
+     // a head-sized product (many blocks of 16 rows) from 4 columns, others from 7 (narrow dense products lose at 4-6
+     // columns, where 16-row blocks at two a SM hide less latency)
+-    if (mmvq_mma_sms() == 0 || ncols < (n_out >= 65536 ? 4 : 7)) return false;
++    if (mmvq_mma_sms() == 0 || ncols < (n_out >= 65536 ? 4 : 7) || basalt::q8_dispatch::narrow(n_out, mmvq_mma_sms())) return false;
+     launch_pdl(native_q80_mma_kernel, dim3(unsigned((n_out + 15) / 16)), dim3(256), 0, s,
+                static_cast<const Q80Block*>(weights), static_cast<const Q81Block*>(x_q8_1), y, n_in, n_out, ncols);
+     return true;
+--- a/src/kernels/cuda/router.cu
++++ b/src/kernels/cuda/router.cu
+@@ -502,6 +502,14 @@
+     router_select(logits, bias, n_tokens, a, ids, weights, stream);
+ }
+ 
++static __global__ void expand_gate(const uint16_t* src, float* dst, int n) {
++    const int i = blockDim.x * blockIdx.x + threadIdx.x;
++    if (i < n) dst[i] = __uint_as_float((unsigned) src[i] << 16);
++}
++void expand_router(const uint16_t* src, float* dst, int n, void* stream) {
++    expand_gate<<<(n + 255) / 256, 256, 0, (cudaStream_t) stream>>>(src, dst, n);
++}
++
+ void router_logits_bf16(const float* x, const uint16_t* gate, int n_tokens, const RouterArgs& a, float* logits, void* stream) {
+     router_logits_impl(x, gate, n_tokens, a, logits, stream);
+ }
+--- a/src/models/deepseek41/kernels/attn_out.cu
++++ b/src/models/deepseek41/kernels/attn_out.cu
+@@ -22,6 +22,7 @@
+ // SOFTWARE.
+ #include "basalt/kernels/native_mmvq.hpp"
+ #include "basalt/models/deepseek41/attn.hpp"
++#include "basalt/kernels/q8_dispatch.hpp"
+ #include "attn_out_grouped.hpp"
+ 
+ #include <algorithm>
+@@ -45,11 +46,13 @@
+     kernels::native_quantize_q8_1(attn, xq_scratch, kAttnHeads * kAttnHeadDim, n_tokens, stream);
+     // the grouped kernel takes up to kAttnMaxTokens tokens for GGUF types, or any token count for MXFP8
+     bool grouped = true;
+-    const int step = w.wo_a_type == 46 ? n_tokens : kAttnMaxTokens;
++    int step = 1;
+     const size_t tile_q8 = kernels::native_q8_1_bytes(kAttnHeads * kAttnHeadDim, 1);
+-    for (int t0 = 0; grouped && t0 < n_tokens; t0 += step)
++    for (int t0 = 0; grouped && t0 < n_tokens; t0 += step) {
++        step = basalt::q8_dispatch::group(w.wo_a_type, n_tokens - t0, kAttnMaxTokens, n_tokens);
+         grouped = wo_a_grouped(w.wo_a_type, w.wo_a, (const char*) xq_scratch + (size_t) t0 * tile_q8,
+                                oa_scratch + (size_t) t0 * kAttnOutWidth, std::min(step, n_tokens - t0), stream);
++    }
+     if (!grouped) {
+         const size_t col_q8 = kernels::native_q8_1_bytes(kAttnGroupIn, 1);
+         const size_t group_w = kernels::native_mmvq_weight_bytes(w.wo_a_type, kAttnGroupIn, kAttnOutRank);
+--- a/src/models/deepseek41/model.cpp
++++ b/src/models/deepseek41/model.cpp
+@@ -84,6 +84,32 @@
+ 
+ }  // namespace
+ 
++// Validate the full F32 tensor before changing its device representation.
++bool f32_range_is_bf16(int fd, uint64_t off, uint64_t bytes, bool& exact, std::string& err) {
++    exact = false;
++    if (fd < 0 || bytes == 0 || (bytes % 4) != 0) return true;
++    constexpr size_t kChunk = 256 * 1024;
++    std::vector<uint32_t> buf(kChunk / sizeof(uint32_t));
++    uint64_t done = 0;
++    while (done < bytes) {
++        const size_t want = (size_t) std::min<uint64_t>(kChunk, bytes - done);
++        if (!basalt::platform::pread_all(fd, buf.data(), want, off + done)) {
++            err = "failed to read F32 tensor while verifying BF16 representation";
++            return false;
++        }
++        const size_t n = want / sizeof(uint32_t);
++        for (size_t i = 0; i < n; ++i) {
++            if ((buf[i] & 0xFFFFu) != 0) {
++                exact = false;
++                return true;
++            }
++        }
++        done += want;
++    }
++    exact = true;
++    return true;
++}
++
+ uint64_t tensor_dev_bytes(const std::string& name, const TensorRef& t) {
+     if (name == "token_embd.weight" || name == "per_layer_token_embd.weight") return 0;
+     const bool widen = t.type == 30 && name.find("ffn_gate_inp.weight") != std::string::npos;
+@@ -136,9 +162,15 @@
+         d.type = t.type;
+         d.bytes = t.bytes;
+         d.shape = t.shape;
+-        // the router reads its gate as F32; BF16 widens exactly (the compressor and indexer kernels read BF16)
++        // keep legacy BF16 input on its original path (the compressor and indexer kernels read BF16)
+         const bool widen = t.type == 30 && name.find("ffn_gate_inp.weight") != std::string::npos;
+-        if (widen) {
++        bool exact = false;
++        if (t.type == 0 && name.find("ffn_gate_inp.weight") != std::string::npos &&
++            !f32_range_is_bf16(embd_fd_, t.offset, t.bytes, exact, err)) return false;
++        if (exact) {
++            d.type = 30;
++            d.bytes = t.bytes / 2;
++        } else if (widen) {
+             d.type = 0;
+             d.bytes = t.bytes * 2;
+         }
+@@ -156,7 +188,7 @@
+         it.bytes = t.bytes;
+         it.dev = d.ptr;
+         it.device = d.device;
+-        it.conv = widen ? core::Conv::Bf16ToF32 : core::Conv::Copy;
++        it.conv = exact ? core::Conv::Bf16High : widen ? core::Conv::Bf16ToF32 : core::Conv::Copy;
+         plan.add(it);
+         total += d.bytes;
+         dev_.emplace(name, std::move(d));
+--- a/src/models/deepseek41/prefill.cpp
++++ b/src/models/deepseek41/prefill.cpp
+@@ -864,10 +864,23 @@
+                 if (!bias) bias = wf(il, "exp_probs_b.bias");
+                 const float* nx = cd.normed + (size_t) r1 * n;
+                 if (Tf >= 256 && n % 32 == 0) {
+-                    kernels::f32_rows_dot(nx, wf(il, "ffn_gate_inp.weight"), cd.rlogits, Tf, g_.n_expert, (int64_t) n, st);
++                    // Keep the large prefill product and its accumulation order unchanged.
++                    const float* gate = wf(il, "ffn_gate_inp.weight");
++                    float* scratch = nullptr;
++                    if (m_.tensor(il, "ffn_gate_inp.weight")->type == 30) {
++                        const int count = n * g_.n_expert;
++                        if (cudaMallocAsync((void**) &scratch, (size_t) count * sizeof(float), (cudaStream_t) st) != cudaSuccess)
++                            return fail("no room for router expansion");
++                        kernels::expand_router((const uint16_t*) gate, scratch, count, st);
++                        gate = scratch;
++                    }
++                    kernels::f32_rows_dot(nx, gate, cd.rlogits, Tf, g_.n_expert, (int64_t) n, st);
++                    if (scratch) cudaFreeAsync(scratch, (cudaStream_t) st);
+                     router_select(cd.rlogits, bias, Tf, ra, cd.ids, cd.rw, st);
+                 } else {
+-                    router(nx, wf(il, "ffn_gate_inp.weight"), bias, Tf, ra, cd.rlogits, cd.ids, cd.rw, st);
++                    if (m_.tensor(il, "ffn_gate_inp.weight")->type == 30)
++                        basalt::kernels::router_bf16(nx, (const uint16_t*) wf(il, "ffn_gate_inp.weight"), bias, Tf, ra, cd.rlogits, cd.ids, cd.rw, st);
++                    else router(nx, wf(il, "ffn_gate_inp.weight"), bias, Tf, ra, cd.rlogits, cd.ids, cd.rw, st);
+                 }
+                 if (cd.ffn) {
+                     cd.ffn->prepare_routed(il, Tf, cd.ids, st, nx);
+--- a/src/models/deepseek41/session_batch.cpp
++++ b/src/models/deepseek41/session_batch.cpp
+@@ -324,7 +324,9 @@
+             ra.held = lossy_->held_tabs(il);
+             ra.prior = lossy_->route_prior();
+         }
+-        router(normed_, wf(il, "ffn_gate_inp.weight"), wf(il, "exp_probs_b.bias"), R, ra, rlogits_, ids_, rw_, st);
++        if (m_.tensor(il, "ffn_gate_inp.weight")->type == 30)
++            basalt::kernels::router_bf16(normed_, (const uint16_t*) wf(il, "ffn_gate_inp.weight"), wf(il, "exp_probs_b.bias"), R, ra, rlogits_, ids_, rw_, st);
++        else router(normed_, wf(il, "ffn_gate_inp.weight"), wf(il, "exp_probs_b.bias"), R, ra, rlogits_, ids_, rw_, st);
+         if (lossy_ && lossy_->route_tail_skip() > 0)
+             kernels::route_tail_skip(ids_, rw_, ra.held, R * g_.n_used, g_.n_used, lossy_->route_tail_skip(), g_.n_expert,
+                                      lossy_->route_counts(), st);
+--- a/src/models/deepseek41/session_step.cpp
++++ b/src/models/deepseek41/session_step.cpp
+@@ -175,7 +175,9 @@
+     DS_CUDA(cudaStreamWaitEvent(row_st_, row_ev_[0], 0));
+     ops_->stage_rows(T, normed_, row_st_);
+     DS_CUDA(cudaEventRecord(row_ev_[1], row_st_));
+-    router(normed_, wf(il, "ffn_gate_inp.weight"), wf(il, "exp_probs_b.bias"), T, ra, rlogits_, ids_, rw_, st);
++    if (m_.tensor(il, "ffn_gate_inp.weight")->type == 30)
++        basalt::kernels::router_bf16(normed_, (const uint16_t*) wf(il, "ffn_gate_inp.weight"), wf(il, "exp_probs_b.bias"), T, ra, rlogits_, ids_, rw_, st);
++    else router(normed_, wf(il, "ffn_gate_inp.weight"), wf(il, "exp_probs_b.bias"), T, ra, rlogits_, ids_, rw_, st);
+     if (lossy_ && lossy_->route_tail_skip() > 0)
+         kernels::route_tail_skip(ids_, rw_, ra.held, T * g_.n_used, g_.n_used, lossy_->route_tail_skip(), g_.n_expert,
+                                  lossy_->route_counts(), st);
+--- /dev/null
++++ b/include/basalt/kernels/q8_dispatch.hpp
+@@ -0,0 +1,13 @@
++#pragma once
++
++namespace basalt::q8_dispatch {
++// Prefer the smaller-vector path if there are fewer output tiles than SMs.
++inline constexpr bool narrow(int out, int sms) { return (out + 15) / 16 < sms; }
++
++inline constexpr int group(int type, int left, int limit, int total) {
++    if (type == 46) return left;   // MXFP8
++    if (type != 8) return limit;   // Only split Q8_0.
++    // Avoid a one-row tail in longer sequences.
++    return total > 7 && (left == 6 || left == 7) ? 4 : 5;
++}
++} // namespace basalt::q8_dispatch
+--- a/include/basalt/kernels/router.hpp
++++ b/include/basalt/kernels/router.hpp
+@@ -34,6 +34,8 @@
+ void router(const float* x, const float* gate, const float* bias, int n_tokens, const RouterArgs& a, float* logits,
+             int32_t* ids, float* weights, void* stream);
+ 
++void expand_router(const uint16_t* src, float* dst, int n, void* stream);
++
+ /// Same as `router_logits` / `router` with BF16 gate weights (exact bit-for-bit match to fp32 weights whose low 16 bits
+ /// are zero, at half the VRAM and half the memory traffic).
+ void router_logits_bf16(const float* x, const uint16_t* gate, int n_tokens, const RouterArgs& a, float* logits, void* stream);

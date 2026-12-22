@@ -12,7 +12,7 @@ bash scripts/check-v010.sh
 JOBS=8 bash scripts/check-v010.sh --build
 ```
 
-The check uses a fresh directory, pins the archive digest, checks a manifest before and after applying the patches, and tests for corrupted inputs. It also checks the window policy, warm hints, long groups and a synthetic NVFP4 round trip. Linux hosts also run the C++ conversation cache and prefix boundary tests. The optional target builds `deepseek-basalt:0.10.0-sm120-r16-source`. Neither command starts an inference service. The repository Compose file selects the same local build tag. A local build has its own image ID, so validate that image on the target hardware before switching to it.
+The check uses a fresh directory, pins the archive digest, checks a manifest before and after applying the patches, and tests for corrupted inputs. It also checks the window policy, warm hints, long groups and a synthetic NVFP4 round trip. Linux hosts also run the C++ conversation cache and prefix boundary tests. The optional target builds `deepseek-basalt:0.10.0-sm120-r17-source`. Neither command starts an inference service. The repository Compose file selects the same local build tag. A local build has its own image ID, so validate that image on the target hardware before switching to it.
 
 ## Port to a later upstream release
 
@@ -46,6 +46,10 @@ The old patch series had 39 of 163 hunks that failed to apply directly. A three-
 | 08-group-slots | Bind each prepared prefix to its request until admission, cancellation or release |
 | 09-single-miss-cpu | Post-ranking CPU decision, bus sampling, background admission and per-round statistics. Applies after 01 and 04. |
 | 10-request-log | Keep concurrent budget, progress, thinking and completion messages on separate lines in stdout and the server log buffer. Includes a four-slot regression test. |
+| 11-tool-lookup | Limit extra verification rows to long tool copies. Update lookup confidence using observed results even when DSpark supplied the proposals. |
+| 12-short-reads | Increase the reusable workspace when it fits. Assign small NVFP4 groups by estimated cost on one GPU. |
+| 13-q8-router | Split Q8 WoA work, avoid underfilled MMA launches, and store eligible FP32 router weights in BF16 only after checking every value. |
+| 14-tool-choice | Stop DeepSeek output before forbidden DSML calls on the chat, messages and responses APIs. |
 
 These are separate review units. Apply the full set in order. Layout changes span the loader and the reader. A build containing a partial set can compile with incompatible representations. For an incompatible future archive the staging tool exits before writing the destination. A successful source check still requires a runtime comparison.
 

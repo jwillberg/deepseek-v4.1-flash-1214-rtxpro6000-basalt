@@ -1,0 +1,75 @@
+--- a/src/models/deepseek41/prefill_ffn_ahead.cpp
++++ b/src/models/deepseek41/prefill_ffn_ahead.cpp
+@@ -1,4 +1,5 @@
+ #include "tight85.hpp"
++#include "basalt/short_share.hpp"
+ // src/models/deepseek41/prefill_ffn_ahead.cpp - PrefillFfnImpl peer share, expert read-ahead and the prefetch loop.
+ #include "models/deepseek41/prefill_ffn_internal.hpp"
+ #include "basalt/ggml/ggml.h"
+@@ -224,7 +225,11 @@
+     const size_t n = (size_t) g_.n_embd;
+     std::vector<uint8_t> stays((size_t) g_.n_expert, 0);
+     CpuRows& cpu = s.cpu;
+-    // Take the smallest jobs first, keeping at least as many pinned experts on the bus as the CPU has rows.
++    // Take small jobs first. Keep the original row budget for other layouts.
++    static_assert(kCpuRows == 8);
++    int cost = 0;
++    const bool timed = short_share::enabled() && m_.cards() == 1 && g_.n_expert == 384 && g_.n_used == 6
++        && m_.pack().experts[(size_t) il].gu_type == GGML_TYPE_NVFP4;
+     // When a split-mode PeerShare helper GPU is already running in parallel on its own PCIe link, skip the slower CPU
+     // fallback once T >= 512 so neither GPU stalls waiting on cpu_thread.join().
+     const bool skip_cpu = split_share_ != nullptr && T >= 512;
+@@ -234,7 +239,10 @@
+             const core::ExpertTier::Source src = tier_->locate(tl, e);
+             if (!src.pinned || (int) by[(size_t) e].size() != c || stays[(size_t) e]) continue;
+             const int rows = (int) cpu.pair.size();
+-            if (rows + c > pinned - (int) cpu.jobs.size() - 1 || rows + c > host.share_rows) break;
++            const int remaining = pinned - (int) cpu.jobs.size() - 1;
++            const int next = short_share::next_cost(cost, (int) cpu.jobs.size(), c);
++            if (!short_share::take(timed, next, rows + c, remaining, host.share_rows)) break;
++            cost = next;
+             cpu.add(g_, host, src.pinned, by[(size_t) e], tok_row);
+             stays[(size_t) e] = 1;
+         }
+--- a/src/models/deepseek41/session_prompt.cpp
++++ b/src/models/deepseek41/session_prompt.cpp
+@@ -283,10 +283,10 @@
+         if (const core::ExpertTier* tier = op_[(size_t) c]->expert_tier(te)) floor_b = std::max(floor_b, tier->free_floor());
+     const bool beside = short_prompt_;
+     const uint64_t margin = std::max(beside ? prefillp::kShortMargin : prefillp::kMargin, floor_b);
+-    // a short read keeps its reusable 1024-token workspace when the tiers leave room for it; when they do not,
++    // a short read keeps its reusable 2048-token workspace when the tiers leave room for it; when they do not,
+     // plan for its own size: the chunk this prompt needs may be smaller and still fit beside them, so the run
+     // reads it without lending the VRAM expert tier
+-    int plan_t = beside ? prefillp::kShortChunk : tokens;   // the token count the standing plan was made for
++    int plan_t = beside ? 2048 : tokens;   // the token count the standing plan was made for
+     prefillp::Fit fit = prefillp::plan_chunk(d, free_b, margin, plan_t);
+     if (beside && !fit.chunk && tokens < plan_t) {
+         plan_t = tokens;
+--- /dev/null
++++ b/include/basalt/short_share.hpp
+@@ -0,0 +1,24 @@
++#pragma once
++#include <cstdlib>
++#include <cstring>
++
++namespace basalt::short_share {
++inline bool enabled() {
++    static const bool on = [] {
++        const char* s = std::getenv("BASALT_SHORT_READ_CPU");
++        return !s || (std::strcmp(s, "off") != 0 && std::strcmp(s, "0") != 0);
++    }();
++    return on;
++}
++
++// Microseconds measured on the 44-worker reference host. Charge the launch
++// allowance once per group of 96 jobs. Each remaining transfer costs 330 us.
++inline int next_cost(int cost, int jobs, int rows) {
++    constexpr int per_job[] = {0, 75, 84, 96, 108, 121, 137, 151, 165};
++    return cost + per_job[rows] + (jobs % 96 == 0 ? 35 : 0);
++}
++
++inline bool take(bool timed, int next, int rows, int remaining, int capacity) {
++    return rows <= capacity && (timed ? next < 330 * remaining : rows <= remaining);
++}
++} // namespace basalt::short_share

@@ -51,6 +51,38 @@ The original v1.0.6 commit was `04320e33fe9f93a34cba89de3df1bf374daf312b`. The u
 
 Use the [v1.0.8 upgrade procedure](#upgrade-to-v108). Keep your v1.0.5 image and record its exact checkout for rollback.
 
+## Upgrade to v1.0.11
+
+Keep the existing model, secrets and CPU overrides. Record the current revision, image ID, startup arguments and local settings before changing anything. Use a clean checkout and keep the previous image for recovery. Existing active turns must finish before the restart. In-memory conversation state is lost.
+
+```bash
+git status --short
+git rev-parse HEAD
+docker compose images heabsy
+git fetch --no-tags origin refs/tags/v1.0.11
+git switch --detach FETCH_HEAD
+scripts/check-v010.sh
+./build.sh
+docker compose config -q
+```
+
+The local image is `deepseek-basalt:0.10.0-sm120-r17-source`. Confirm the selected GPU, key and model paths. Custom Compose files need `--spec 8` for the tool-copy extension and its extra confidence updates. The previous `--spec 6` disables both. Keep `--suffix-draft 3`, four slots, FP8 KV and the same CPU settings during comparisons. The reference profile has 44 workers and a 52-vCPU quota. For other CPUs, measure cached follow-ups with `BASALT_SHORT_READ_CPU=on` and `off` using the same traffic. The switch only changes the short-read CPU assignment rule.
+
+After draining requests, run `./serve.sh start` and `./serve.sh status`. Check health, a short answer, a cached follow-up and a known tool call before reopening traffic. Check that callers handle an empty completion when tools are explicitly disabled. Monitor restarts, errors and memory pressure, especially during concurrent additions. See [measurements](v1.0.11.md).
+
+### Roll back from v1.0.11
+
+Drain the service and restore the old configuration and image together. **Return to `--spec 6` on v1.0.10.** Its eight-row setting would widen ordinary requests too. The following assumes the previous local `r16-source` image is still available and the configuration is in Git.
+
+```bash
+git switch --detach 48295c1671f14fee8bf38989360598f8ee72d33e
+docker compose config -q
+./serve.sh start
+./serve.sh status
+```
+
+Verify a known response and the worker, slot and window settings before resuming traffic.
+
 ## Upgrade to v1.0.10
 
 Keep the existing model, secrets, cache directory and `.env`. Record the current revision, image ID, `WORKERS` and `CPU_LIMIT` for rollback. Use a clean checkout and keep the previous image locally.

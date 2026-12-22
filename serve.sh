@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+# The v1.0.11 Compose profile uses --spec 8. Custom profiles can use 6 to
+# disable tool-copy extension and its extra learning. Restore 6 with v1.0.10.
 export HOST_UID=$(id -u) HOST_GID=$(id -g)
 case "${1:-start}" in
   init)

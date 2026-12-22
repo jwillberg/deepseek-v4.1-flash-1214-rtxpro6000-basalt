@@ -1,0 +1,227 @@
+--- a/serve/models/deepseek41.py
++++ b/serve/models/deepseek41.py
+@@ -29,6 +29,7 @@
+ PARAM_HEAD = re.compile(r'^' + re.escape(PARAM_START) + r' name="([^"]*)" string="(true|false)">')
+ INVOKE_PREFIX = INVOKE_START + ' name="'
+ PARAM_PREFIX = PARAM_START + ' name="'
++_DSML_OPENERS = ("<" + enc.dsml_token, "</" + enc.dsml_token)
+ DSML_MARK = "\U000F2000"                # stands for the DSML marker while a message is rendered
+ _REASONING_HOLD = (THINK_END, CALLS_GAP + CALLS_START, CALLS_START)
+ _CONTENT_HOLD = (CALLS_GAP + CALLS_START, CALLS_START)
+@@ -77,7 +78,10 @@
+     """Incremental parser of the model's text. `state` is "reasoning", "content" or "call"; text is held back
+     while it may still be the start of a marker."""
+ 
+-    def __init__(self, thinking: bool = True, tools: list[dict] | None = None, stream_tools: bool = True):
++    def __init__(self, thinking: bool = True, tools: list[dict] | None = None, stream_tools: bool = True,
++                 *, calls_forbidden: bool = False):
++        self.calls_forbidden = calls_forbidden
++        self.call_blocked = False
+         self.state = "reasoning" if thinking else "content"
+         self.buf = ""
+         self.tools_offered = bool(tools)
+@@ -126,7 +130,7 @@
+                 out.append(Event("reasoning", text))
+             self.buf, self.state, self.sub, self.block_called = buf[calls + len(CALLS_START):], "call", "between", False
+             return True
+-        keep = frontend.hold_back(buf, _REASONING_HOLD)
++        keep = frontend.hold_back(buf, _REASONING_HOLD + _DSML_OPENERS if self.calls_forbidden else _REASONING_HOLD)
+         if len(buf) > keep:
+             out.append(Event("reasoning", buf[:len(buf) - keep]))
+             self.buf = buf[len(buf) - keep:]
+@@ -147,7 +151,7 @@
+                 out.append(Event("content", text))
+             self.buf, self.state, self.sub, self.block_called = buf[calls + len(CALLS_START):], "call", "between", False
+             return True
+-        keep = frontend.hold_back(buf, _CONTENT_HOLD)
++        keep = frontend.hold_back(buf, _CONTENT_HOLD + _DSML_OPENERS if self.calls_forbidden else _CONTENT_HOLD)
+         if len(buf) > keep:
+             out.append(Event("content", buf[:len(buf) - keep]))
+             self.buf = buf[len(buf) - keep:]
+@@ -257,6 +261,22 @@
+ 
+     # ------------------------------------------------------------------ interface
+     def feed(self, delta: str) -> list[Event]:
++        if self.calls_forbidden:
++            if self.call_blocked:
++                return []
++            if self.buf or "<" in delta:
++                # The tag can span arbitrary stream chunks. Stop before emitting
++                # even a tool_start or any part of a malformed invocation.
++                text = self.buf + delta
++                start = min((i for tag in _DSML_OPENERS if (i := text.find(tag)) >= 0), default=-1)
++                if start >= 0:
++                    self.call_blocked = True
++                    self.buf = ""
++                    events = self._feed(text[:start].rstrip("\n"))
++                    return events + self.finish()
++        return self._feed(delta)
++
++    def _feed(self, delta: str) -> list[Event]:
+         if not self.buf and delta and "<" not in delta:
+             if self.state == "call":
+                 if self.sub == "value":
+@@ -298,6 +318,12 @@
+             elif not self.block_called and self.sub != "orphan":
+                 out.append(Event("content", CALLS_START + self.buf))
+         elif self.buf:
++            if self.calls_forbidden:
++                held = frontend.hold_back(self.buf, _DSML_OPENERS)
++                if held and "｜" in self.buf[-held:]:
++                    self.buf = self.buf[:-held]
++                    if not self.buf:
++                        return out
+             out.append(Event("reasoning" if self.state == "reasoning" else "content", self.buf))
+         self.buf = ""
+         return out
+--- a/serve/service.py
++++ b/serve/service.py
+@@ -54,6 +54,8 @@
+         (serve/api/logprobs.py)."""
+         if live is not None:
+             live.thinking = bool(thinking)
++        choice = (sampling or {}).get("tool_choice")
++        calls_forbidden = choice == "none" or (isinstance(choice, dict) and choice.get("type") == "none")
+         spec = (sampling or {}).get(GRAMMAR_KEY)
+         if not thinking and self.grammar_engine and (self.dialect.thinks_in_blocks or (
+                 self.dialect.grammar_bans_thinking and isinstance(spec, dict))):
+@@ -79,6 +81,10 @@
+                 if 1 < len(seq) <= 4:
+                     sampling["think_close_seq"] = ",".join(str(i) for i in seq)
+         parser = self.dialect.parser_for_prompt(ids, self.tok, thinking, tools, stream_tools=stream_tools, grammar=spec)
++        # No tool list alone does not forbid a call. All three wire formats
++        # and both streaming modes pass the explicit choice to this method.
++        if calls_forbidden and hasattr(parser, "calls_forbidden"):
++            parser.calls_forbidden = True
+         declared = [t.get("name") for t in tools or [] if t.get("name")]
+         # The answer's text from a call opener at the start of a line is held until the reply shows whether it was a
+         # call, so a reply that ends in call markup the parser did not read can be written again (once) in its place.
+@@ -319,7 +325,11 @@
+                                 evs = cut(parser.feed(piece))
+                                 if not answered and any(ev.kind in ("content", "tool_start", "tool_call") for ev in evs):
+                                     answered = True
+-                                if lp_channels is not None:
++                                blocked = calls_forbidden and getattr(parser, "call_blocked", False)
++                                if blocked and lp_channels is not None:
++                                    lp_channels.pending.clear()
++                                    lp_channels.frame.clear()
++                                if lp_channels is not None and not blocked:
+                                     lp = logprob_entry(self.tok, t) if getattr(t, "lp", None) is not None else None
+                                     for item in lp_channels.token(lp, state0, parser.state, evs):
+                                         yield "logprobs", item
+@@ -338,6 +348,11 @@
+                                 elif time.monotonic() - last_out >= KEEPALIVE_S:
+                                     last_out = time.monotonic()
+                                     yield "ping", None
++                                if blocked:
++                                    if not answered:
++                                        print("[server] tool_choice=none suppressed a call with no answer text", flush=True)
++                                    finish = "stop"
++                                    break
+                                 if stops is not None and stops.hit is not None:
+                                     finish = "stop"         # gen.close() below STOPs the engine
+                                     break
+--- /dev/null
++++ b/serve/tests/test_deepseek_no_calls.py
+@@ -0,0 +1,101 @@
++"""The explicit no-call policy applies before any tool events are emitted."""
++import json
++import unittest
++from http.client import HTTPConnection
++
++from serve.engine.mock import MockEngine
++from serve.handler import serve
++from serve.models import deepseek41_encoding as enc
++from serve.models.deepseek41 import CALLS_START, DeepSeek41, DeepseekParser
++from serve.service import Service
++from serve.tests.test_deepseek41_dialect import CALLS, CALLS_END, invoke
++from serve.util.text import ByteTokenizer
++
++BLOCK = CALLS + invoke("lookup", key="abc") + CALLS_END
++
++
++class ParserTests(unittest.TestCase):
++    def test_explicit_none(self):
++        for stream in (True, False):
++            for prefix, thinking, expected in (("", False, ""), ("ok", False, "ok"),
++                                              ("</think>ok", True, "ok"), ("", True, "")):
++                for tail in (BLOCK, BLOCK[:25], CALLS_START, "</｜DSML｜ invoke>", "<｜DSML｜ inv"):
++                    text = prefix + tail
++                    for i in range(len(text) + 1):
++                        p = DeepseekParser(thinking, stream_tools=stream, calls_forbidden=True)
++                        events = p.feed(text[:i]) + p.feed(text[i:]) + p.feed("ignored") + p.finish()
++                        self.assertTrue(p.call_blocked)
++                        self.assertEqual("".join(e.text for e in events), expected)
++                        self.assertTrue(all(e.kind == "content" for e in events))
++
++    def test_ordinary_or_unspecified(self):
++        text = "a < b\\n</abc> <"
++        p = DeepseekParser(False, calls_forbidden=True)
++        self.assertEqual("".join(e.text for e in sum((p.feed(c) for c in text), []) + p.finish()), text)
++        self.assertFalse(p.call_blocked)
++        for tools in (None, [{"name": "lookup"}]):
++            p = DeepseekParser(False, tools)
++            self.assertEqual([e.call.name for e in p.feed(BLOCK) + p.finish() if e.kind == "tool_call"], ["lookup"])
++
++
++class Endpoints(unittest.TestCase):
++    def test_all_apis(self):
++        class Tokenizer(ByteTokenizer):
++            SPECIALS = ByteTokenizer.SPECIALS + [enc.bos_token, enc.eos_token, enc.USER_SP_TOKEN,
++                                                 enc.ASSISTANT_SP_TOKEN, enc.SYSTEM_SP_TOKEN]
++        tok, dialect = Tokenizer(), DeepSeek41()
++        engine = MockEngine(tok, "prefix" + BLOCK)
++        engine.script = tok.encode("prefix" + BLOCK, parse_special=True) + tok.encode(enc.eos_token, parse_special=True)
++        engine.scripts = [engine.script]
++        svc = Service(engine, tok, dialect.template(""), dialect=dialect, model_name="ds")
++        server = serve(svc, port=0)
++        try:
++            for path in ("chat/completions", "messages", "responses"):
++                for stream in (False, True):
++                    with self.subTest(path=path, stream=stream):
++                        req = dict(model="ds", stream=stream, tool_choice="none")
++                        schema = {"type": "object", "properties": {}}
++                        f = dict(name="lookup", parameters=schema)
++                        if path == "responses":
++                            req.update(input="x", tools=[dict(type="function", **f)],
++                                       reasoning=dict(effort="none"), max_output_tokens=200)
++                        else:
++                            req.update(messages=[dict(role="user", content="x")], max_tokens=200)
++                            if path == "messages":
++                                req.update(thinking=dict(type="disabled"), tool_choice=dict(type="none"),
++                                           tools=[dict(name="lookup", input_schema=schema)])
++                            else:
++                                req.update(reasoning_effort="none", tools=[dict(type="function", function=f)])
++                        conn = HTTPConnection("localhost", server.server_address[1], timeout=10)
++                        try:
++                            conn.request("POST", "/v1/" + path, json.dumps(req),
++                                         {"Content-Type": "application/json", "anthropic-version": "2023-06-01"})
++                            response = conn.getresponse()
++                            data = response.read().decode()
++                            self.assertEqual(response.status, 200, data)
++                        finally:
++                            conn.close()
++                        parts = ([json.loads(line[5:]) for line in data.splitlines()
++                                  if line.startswith("data:") and "[DONE]" not in line] if stream else [json.loads(data)])
++                        self.assertNotIn("DSML", json.dumps(parts))
++                        if path == "chat/completions":
++                            choices = [c for obj in parts for c in obj["choices"]]
++                            events = [c.get("delta", c.get("message")) for c in choices]
++                            self.assertFalse(any(e.get("tool_calls") for e in events))
++                            self.assertEqual(choices[-1]["finish_reason"], "stop")
++                            text = "".join(e.get("content") or "" for e in events)
++                        elif path == "messages":
++                            self.assertNotIn("tool_use", json.dumps(parts))
++                            events = [obj["delta"] for obj in parts if "delta" in obj] if stream else parts[0]["content"]
++                            self.assertEqual((events[-1] if stream else parts[0])["stop_reason"], "end_turn")
++                            text = "".join(e.get("text", "") for e in events)
++                        else:
++                            result = parts[-1]["response"] if stream else parts[0]
++                            self.assertEqual(result["status"], "completed")
++                            self.assertFalse(any(obj.get("type") == "function_call" for obj in result["output"]))
++                            self.assertNotIn("function_call_arguments", data)
++                            text = "".join(c["text"] for x in result["output"] for c in x.get("content", []))
++                        self.assertEqual(text, "prefix")
++        finally:
++            server.shutdown()
++            server.server_close()

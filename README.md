@@ -4,16 +4,20 @@ Run the Heabsy 1214 NVFP4 checkpoint with a DSpark drafter, a patched [Basalt v0
 
 **Reference deployment** · 96 GB VRAM · 512 GiB host RAM · 4 active slots · up to 1,048,576 tokens per slot · 32 parked conversations sharing 8 GiB of RAM.
 
+**[v1.0.11](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.11)** speeds up short additions to long cached conversations and long copies inside tool calls. On the reference host the first token arrived **31–47% sooner** for 368–2,048 new tokens. A 300-line tool copy took **10.79 s instead of 12.87 s** including thinking. Ordinary single-client PHP generation showed no clear improvement. [Results and limits](docs/v1.0.11.md) · [CSV](docs/results-v1.0.11.csv)
+
+Use **`--spec 8`** with this release. Ordinary verification stays at six rows or fewer. A verified tool copy can use eight after a 64-token match. The CPU timing rule assumes 44 workers and a 52-vCPU quota. Try `BASALT_SHORT_READ_CPU=off` for the previous budget on a different host. Explicit `tool_choice: none` suppresses DSML calls and can return an empty answer if the model only attempted a call.
+
+**Running v1.0.5 through v1.0.10?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-to-v1011). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all fourteen patches before compiling.
+
+<details>
+<summary>Earlier releases</summary>
+
 **[v1.0.10](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.10)** defaults to **44 CPU workers and a 52-vCPU quota** for four concurrent clients on the 64-vCPU reference host. Concurrent request logs now keep each message on its own line. The model, DSpark and expert routing policy are unchanged.
 
 In one fixed-settings comparison with four 100K PHP prompts and thinking enabled, combined generation rose from **179.1 to 198.2 tokens/s** while all four clients were generating. Matching the mix of verification row counts put the gain at **4.0%**. The second batch produced longer answers and finished 1.85 seconds later. CPU time per output token rose about 40%. Both batches passed 36/36 core and 15/20 extra checks. [Measurements and limitations](docs/v1.0.10.md) · [Results CSV](docs/results-v1.0.10.csv).
 
 Existing `.env` files keep their settings. To adopt the new profile, set `WORKERS=44` and `CPU_LIMIT=52` before recreating the service. For less CPU demand, keep `WORKERS=28` and `CPU_LIMIT=36`.
-
-**Running v1.0.5 through v1.0.9?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-to-v1010). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all ten patches before compiling.
-
-<details>
-<summary>Earlier releases</summary>
 
 **[v1.0.9](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.9)** can compute a small missing expert on the CPU while the GPU processes the rest of the layer. With one 100K PHP request and thinking enabled, mean generation rose from **121.9 to 132.4 tokens/s** in three paired trials with 28 CPU workers and a 36-vCPU quota. Four concurrent clients showed no consistent gain. Both arms passed 270/270 core checks. Extra checks dropped from 115/150 to 110/150. [Timing, quality and limits](docs/v1.0.9.md) · [Per-pair data](docs/results-v1.0.9.csv).
 
@@ -119,6 +123,7 @@ The second command sends a synthetic prefix and a follow-up. It measures streami
 - [Draft accounting](patches/v0.10.0/06-draft-metrics.patch) and [cache eviction handling](patches/v0.10.0/07-cache-hints.patch).
 - [Prepared slot reservations](patches/v0.10.0/08-group-slots.patch) and [concurrent admission tests](scripts/test_group_threads.py).
 - [Small expert misses on the CPU](patches/v0.10.0/09-single-miss-cpu.patch) and [concurrent request logging](patches/v0.10.0/10-request-log.patch).
+- [Tool lookup and confidence](patches/v0.10.0/11-tool-lookup.patch), [short reads](patches/v0.10.0/12-short-reads.patch), [Q8 dispatch and exact BF16 router storage](patches/v0.10.0/13-q8-router.patch) and [explicit tool suppression](patches/v0.10.0/14-tool-choice.patch).
 - [Compose service](compose.yaml), [model preparation](docs/models.md), [reference hashes](reference.json), [44-shard manifest](shards.json) and [smoke test](bench/check.py).
 - [Reproduction status](docs/results.md). Rebuilding the complete model requires additional downloads and substantial disk I/O.
 

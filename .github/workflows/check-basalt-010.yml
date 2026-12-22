@@ -4,6 +4,7 @@ on:
     paths:
       - 'patches/v0.10.0/**'
       - 'scripts/check-v010.sh'
+      - 'scripts/profile-check.sh'
       - 'scripts/runtime-source.sh'
       - 'build.sh'
       - 'compose.yaml'

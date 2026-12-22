@@ -31,6 +31,7 @@ c++ -std=c++20 -O2 -I"$tree/include" scripts/test_compact.cpp -o "$work/compact"
 c++ -std=c++20 -O2 -I"$tree/include" -I"$tree/src" scripts/test_single_miss.cpp -o "$work/miss"
 "$work/miss" 2>"$work/route.log"
 grep -q 'clients=4 rounds=1 hits=80 groups=100 gpu_hit_pct=80.000 single_miss_cpu_jobs=3' "$work/route.log"
+scripts/profile-check.sh "$tree"
 if [[ $(uname -s) == Linux ]];then
     (cd "$bundle/tests" && bash host.sh "$tree")
 fi
@@ -47,15 +48,15 @@ grep -q 'Refusing to overwrite' "$work/overwrite"
 python3 "$bundle/prepare.py" --verify "$tree"
 if [[ ${1:-} == --build ]];then
     docker build --platform linux/amd64 --build-arg JOBS="${JOBS:-4}" \
-       -t deepseek-basalt:0.10.0-sm120-r16-source -f Dockerfile "$tree"
+       -t deepseek-basalt:0.10.0-sm120-r17-source -f Dockerfile "$tree"
     for test in test_group_slots test_group_threads; do
       docker run --rm -i --network none --cpus=2 --memory=1g --cap-drop=ALL \
         -e NVIDIA_VISIBLE_DEVICES=void --entrypoint .venv/bin/python \
-        deepseek-basalt:0.10.0-sm120-r16-source -B - /opt/basalt fixed <"scripts/$test.py"
+        deepseek-basalt:0.10.0-sm120-r17-source -B - /opt/basalt fixed <"scripts/$test.py"
     done
     docker run --rm --network none --cpus=2 --memory=1g --cap-drop=ALL \
       -e NVIDIA_VISIBLE_DEVICES=void --entrypoint .venv/bin/python \
-      deepseek-basalt:0.10.0-sm120-r16-source -B -m unittest serve.tests.test_hint_epoch serve.tests.test_parallel_slots \
+      deepseek-basalt:0.10.0-sm120-r17-source -B -m unittest serve.tests.test_deepseek_no_calls serve.tests.test_deepseek41_dialect serve.tests.test_tool_choice serve.tests.test_hint_epoch serve.tests.test_parallel_slots \
       serve.tests.test_prompt_progress serve.tests.test_parallel_log serve.tests.test_engine_restart serve.tests.test_cache_clear \
       serve.tests.test_draft_counts serve.tests.test_thinking_budget_dialects serve.tests.test_concurrency
 fi

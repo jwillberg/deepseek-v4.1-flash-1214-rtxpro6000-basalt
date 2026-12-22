@@ -1,5 +1,7 @@
 # Reference runs and reproduction status
 
+[**v1.0.11 results**](v1.0.11.md) separate first-token latency, tool output rate and end-to-end time. The [CSV](results-v1.0.11.csv) contains the six-start reference comparison. See the [release checks](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.11) for the production build.
+
 [**v1.0.10 results**](v1.0.10.md) compare 28, 36, 44 and 52 CPU workers with four concurrent 100K PHP prompts. The [CSV](results-v1.0.10.csv) separates the rotating trials from the fixed 28/36 and 44/52 comparison.
 
 [**v1.0.9 results**](v1.0.9.md) compare small expert misses on the CPU and GPU under one and four concurrent requests.

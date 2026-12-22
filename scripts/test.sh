@@ -20,7 +20,7 @@ conf=json.loads(__import__("subprocess").check_output(["docker","compose","confi
 service=conf["services"]["heabsy"]
 assert service["ports"][0]["host_ip"]=="127.0.0.1"
 assert len(service["deploy"]["resources"]["reservations"]["devices"][0]["device_ids"])==1
-assert service["image"]=="deepseek-basalt:0.10.0-sm120-r16-source"
+assert service["image"]=="deepseek-basalt:0.10.0-sm120-r17-source"
 # Test the shipped defaults independently of an operator's .env and shell.
 import os, subprocess
 for env_file, overrides, workers, quota in [
@@ -28,7 +28,7 @@ for env_file, overrides, workers, quota in [
     (".env.example", {}, 44, 52),
     (".env.example", {"WORKERS":"28","CPU_LIMIT":"36"}, 28, 36),
 ]:
-    env = {k:v for k,v in os.environ.items() if k not in ("CPU_LIMIT","WORKERS")}
+    env = {k:v for k,v in os.environ.items() if k not in ("CPU_LIMIT","WORKERS","BASALT_SHORT_READ_CPU")}
     config = subprocess.check_output(
         ["docker","compose","--env-file",env_file,"-f","compose.yaml","config","--format","json"],
         env={**env, **overrides})
@@ -36,6 +36,8 @@ for env_file, overrides, workers, quota in [
     args = candidate["command"]
     assert args[args.index("--pool-workers")+1] == str(workers)
     assert float(candidate["cpus"]) == quota
+    assert args[args.index("--spec")+1] == "8"
+    assert candidate["environment"]["BASALT_SHORT_READ_CPU"] == "on"
 assert service["environment"]["BASALT_SINGLE_MISS_CPU"] in ("on","off")
 assert str(service["environment"]["BASALT_COHORT61"]) in ("0","1")
 tree = Path(Path(".build/runtime-source").read_text().strip())
@@ -62,7 +64,16 @@ if command -v c++ >/dev/null 2>&1; then
     "$exe"
     c++ -std=c++20 -O2 -I"$(cat .build/runtime-source)/include" -I"$(cat .build/runtime-source)/src" scripts/test_single_miss.cpp -o "$exe"
     "$exe"
+    scripts/profile-check.sh "$(cat .build/runtime-source)"
 else
     echo "Skipped the scheduler test. It needs a C++20 compiler."
 fi
 python3 scripts/test_long_pairs.py
+
+# Use the freshly built image to exercise the parser and the three HTTP APIs.
+if [[ ${1:-} == --image ]]; then
+    docker run --rm --network none --cpus=2 --memory=1g --cap-drop=ALL \
+        -e NVIDIA_VISIBLE_DEVICES=void --entrypoint .venv/bin/python \
+        deepseek-basalt:0.10.0-sm120-r17-source -B -m unittest serve.tests.test_deepseek_no_calls \
+        serve.tests.test_deepseek41_dialect serve.tests.test_tool_choice
+fi

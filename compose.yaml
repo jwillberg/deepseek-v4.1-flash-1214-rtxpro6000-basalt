@@ -1,9 +1,10 @@
 name: deepseek-basalt
 services:
   heabsy:
-    image: deepseek-basalt:0.10.0-sm120-r16-source
+    image: deepseek-basalt:0.10.0-sm120-r17-source
     pull_policy: never
     environment:
+      BASALT_SHORT_READ_CPU: "${BASALT_SHORT_READ_CPU:-on}"
       BASALT_SINGLE_MISS_CPU: "${BASALT_SINGLE_MISS_CPU:-on}"
       BASALT_HOT_PREFILL: "${BASALT_HOT_PREFILL:-1}"
       BASALT_COHORT61: "${BASALT_COHORT61:-1}"
@@ -72,8 +73,9 @@ services:
       - "4"
       - --pool-workers
       - "${WORKERS:-44}"
+      # Eight rows only for long, verified tool copies. Roll back to 6 with v1.0.10.
       - --spec
-      - "6"
+      - "8"
       - --suffix-draft
       - "3"
       - --draft-experts
