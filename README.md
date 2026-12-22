@@ -1,6 +1,12 @@
-# DeepSeek V4.1 Flash 1214 on one RTX PRO 6000 Blackwell
+# DeepSeek V4.1 Flash 1214 on a single NVIDIA RTX PRO 6000 Blackwell GPU
 
-Run the Heabsy 1214 NVFP4 checkpoint with a DSpark drafter, a patched [Basalt v0.10.0](https://github.com/jesdga95/basalt/releases/tag/v0.10.0) engine and Docker Compose. The GPU holds the hottest experts. The CPU and system memory handle the rest. The server exposes an OpenAI-compatible text API on loopback. No Qwen image, LiteLLM or second GPU is required.
+Run DeepSeek locally on **one 96 GB GPU** with [Basalt v0.10.0](https://github.com/jesdga95/basalt/releases/tag/v0.10.0), DSpark speculative decoding and Docker Compose. This repository provides the patches, verified model download, launch configuration and benchmarks for an OpenAI-compatible text API.
+
+**All 15,360 routed experts retain their Heabsy NVFP4 weights.** The [lossless expert cache](docs/compact.md) packs duplicate scale data more efficiently. All 15,360 experts passed a byte-for-byte round trip. We keep all six routes per token at full expert width, without pruning or further quantization. This guarantee covers the routed expert weights. [Other model components use different formats](docs/models.md#full-preparation-on-linux), and generated answers can vary.
+
+**How a 398 GiB model runs on one card.** Basalt keeps frequently used experts in VRAM and adapts their placement as requests change. The CPU computes missing experts from system RAM in parallel with the GPU, or transfers their weights over PCIe. The service runs on loopback without a second GPU or a separate API gateway.
+
+**[Single-GPU benchmarks](docs/v1.0.11.md)** · With thinking enabled at 400 W, the v1.0.11 candidate averaged **140.1 tokens/s** on ten single-client PHP requests with a cached 100K prompt. Two cold 100K prompts averaged **15.44 s** to read. Long tool copies and ordinary text are measured separately.
 
 **Reference deployment** · 96 GB VRAM · 512 GiB host RAM · 4 active slots · up to 1,048,576 tokens per slot · 32 parked conversations sharing 8 GiB of RAM.
 
