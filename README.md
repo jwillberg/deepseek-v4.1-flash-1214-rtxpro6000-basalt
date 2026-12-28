@@ -6,18 +6,20 @@ Run DeepSeek locally on **one 96 GB GPU** with [Basalt v0.10.0](https://github.c
 
 **How a 398 GiB model runs on one card.** Basalt keeps frequently used experts in VRAM and adapts their placement as requests change. The CPU computes missing experts from system RAM in parallel with the GPU, or transfers their weights over PCIe. The service runs on loopback without a second GPU or a separate API gateway.
 
-**[Single-GPU benchmarks](docs/v1.0.11.md)** · With thinking enabled at 400 W, the v1.0.11 candidate averaged **140.1 tokens/s** on ten single-client PHP requests with a cached 100K prompt. Two cold 100K prompts averaged **15.44 s** to read. Long tool copies and ordinary text are measured separately.
+**[Single-GPU benchmarks](docs/v1.0.12.md)** · On a 96 GB RTX PRO 6000 Blackwell at 400 W, the v1.0.12 candidate cut median time for a three-turn PHP workflow from **21.05 to 17.86 seconds**. On single-client cold 100K PHP prompts, the first token arrived **0.50 seconds sooner**. Generation with thinking enabled was similar at 134.9 vs 133.8 tokens/s.
 
 **Reference deployment** · 96 GB VRAM · 512 GiB host RAM · 4 active slots · up to 1,048,576 tokens per slot · 32 parked conversations sharing 8 GiB of RAM.
 
-**[v1.0.11](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.11)** speeds up short additions to long cached conversations and long copies inside tool calls. On the reference host the first token arrived **31–47% sooner** for 368–2,048 new tokens. A 300-line tool copy took **10.79 s instead of 12.87 s** including thinking. Ordinary single-client PHP generation showed no clear improvement. [Results and limits](docs/v1.0.11.md) · [CSV](docs/results-v1.0.11.csv)
+**[v1.0.12](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.12)** improves prefill scheduling for medium prompts and short continuations. It also extends verified text lookup when copying visible PHP code. The three-turn test read a reference, copied 120 settings and changed one port. All four paired runs finished sooner. Four concurrent 100K requests showed no consistent gain. [Measurements and limits](docs/v1.0.12.md) · [CSV](docs/results-v1.0.12.csv)
 
-Use **`--spec 8`** with this release. Ordinary verification stays at six rows or fewer. A verified tool copy can use eight after a 64-token match. The CPU timing rule assumes 44 workers and a 52-vCPU quota. Try `BASALT_SHORT_READ_CPU=off` for the previous budget on a different host. Explicit `tool_choice: none` suppresses DSML calls and can return an empty answer if the model only attempted a call.
+Use **`--spec 8`** with this release. Ordinary verification stays at six rows or fewer. Eligible tool copies and visible PHP copies can use eight after a match of at least 64 tokens. The CPU timing rule assumes 44 workers and a 52-vCPU quota. Set `BASALT_SHORT_READ_EXTENDED=0` for the previous eight-row CPU ceiling. Set `BASALT_SHORT_READ_CPU=off` to disable both cost-based CPU policies. Explicit `tool_choice: none` suppresses DSML calls and can return an empty answer if the model only attempted a call.
 
-**Running v1.0.5 through v1.0.10?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-to-v1011). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all fourteen patches before compiling.
+**Running v1.0.5 through v1.0.11?** [Upgrade the runtime and keep the same model](docs/operations.md#upgrade-to-v1012). [New installations](#quick-start) can use the [ready-to-run model with DSpark](https://huggingface.co/jwillberg/DeepSeek-V4.1-Flash-1214-NVFP4-DSpark-Basalt/tree/0aa5d163a4b900d73e562f2399a97f61aad649ca). The source build verifies the pinned upstream archive and all sixteen patches before compiling.
 
 <details>
 <summary>Earlier releases</summary>
+
+**[v1.0.11](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.11)** speeds up short additions to long cached conversations and long copies inside tool calls. On the reference host the first token arrived **31–47% sooner** for 368–2,048 new tokens. A 300-line tool copy took **10.79 s instead of 12.87 s** including thinking. Ordinary single-client PHP generation showed no clear improvement. [Results and limits](docs/v1.0.11.md) · [CSV](docs/results-v1.0.11.csv)
 
 **[v1.0.10](https://github.com/jwillberg/deepseek-v4.1-flash-1214-rtxpro6000-basalt/releases/tag/v1.0.10)** defaults to **44 CPU workers and a 52-vCPU quota** for four concurrent clients on the 64-vCPU reference host. Concurrent request logs now keep each message on its own line. The model, DSpark and expert routing policy are unchanged.
 
@@ -130,6 +132,7 @@ The second command sends a synthetic prefix and a follow-up. It measures streami
 - [Prepared slot reservations](patches/v0.10.0/08-group-slots.patch) and [concurrent admission tests](scripts/test_group_threads.py).
 - [Small expert misses on the CPU](patches/v0.10.0/09-single-miss-cpu.patch) and [concurrent request logging](patches/v0.10.0/10-request-log.patch).
 - [Tool lookup and confidence](patches/v0.10.0/11-tool-lookup.patch), [short reads](patches/v0.10.0/12-short-reads.patch), [Q8 dispatch and exact BF16 router storage](patches/v0.10.0/13-q8-router.patch) and [explicit tool suppression](patches/v0.10.0/14-tool-choice.patch).
+- [Bounded prefill scheduling](patches/v0.10.0/15-bounded-reads.patch) and [visible PHP text lookup](patches/v0.10.0/16-php-lookup.patch).
 - [Compose service](compose.yaml), [model preparation](docs/models.md), [reference hashes](reference.json), [44-shard manifest](shards.json) and [smoke test](bench/check.py).
 - [Reproduction status](docs/results.md). Rebuilding the complete model requires additional downloads and substantial disk I/O.
 

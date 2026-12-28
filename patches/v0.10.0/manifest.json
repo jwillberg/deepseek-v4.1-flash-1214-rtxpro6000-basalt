@@ -45,6 +45,11 @@
       "after": "d1d480e22c75f902316a5b96ccd7a9dd4c778dd66a3edb6d71fdac26c8d7df52",
       "part": "01-runtime"
     },
+    "include/basalt/php_lookup.hpp": {
+      "before": null,
+      "part": "16-php-lookup",
+      "after": "babecef8d005ab30c90ae9c3c714f03d6c148fab2d3cf88946a0a1f2a1f33eea"
+    },
     "include/basalt/prefill/moe_mmq.hpp": {
       "before": "dfc8da9cf08e92b528ddd6e4d2f7dba4a74cd21e30ebd33f9acccf4a8c5beacf",
       "after": "4bb206ed83acebf63f4d12a70125524a065839a6c6b450e5820476a1a673b566",
@@ -55,6 +60,11 @@
       "part": "11-tool-lookup",
       "after": "534165db08ffbdff49faaa23f5449868eb46856b2ec034f90a6052cbfdc536bd"
     },
+    "include/basalt/read_policy.hpp": {
+      "before": null,
+      "part": "15-bounded-reads",
+      "after": "f4c37ce2498e323f0099d95374008535983cd41f744aaf8729e8e224132740d9"
+    },
     "include/basalt/session61.inc": {
       "before": null,
       "after": "d2e2e903310166ffb0487cccd3463251103bca46af90810518dfddfb4058d8ba",
@@ -62,8 +72,8 @@
     },
     "include/basalt/short_share.hpp": {
       "before": null,
-      "part": "12-short-reads",
-      "after": "9bf4aeb9be634ffbf11f9aee2ce4192d7da9aee2d41aba4c9aa66429e66ac380"
+      "part": "15-bounded-reads",
+      "after": "a5c7e3980a7137635a7d4bfd5e0b0cb4e117a9125c6abb3f7b8fdeec958a107d"
     },
     "include/basalt/spec/draft_policy.hpp": {
       "before": "150673c8781684c1b0088893fb4e7e068e80d307f495f640a6d2e10adc065a4a",
@@ -267,18 +277,23 @@
     },
     "src/models/deepseek41/prefill_ffn_ahead.cpp": {
       "before": "6da4d2fb793cff35e0e192642679b5221a56c97fe29c1385a6844fc81e8a48bb",
-      "after": "467688a4acd654b435b73d0556b0833b09f1e8216e1f9299e03c47b085bc2256",
-      "part": "12-short-reads"
+      "after": "2108d21c6587348298a5df3c42d9f97748ce3f108457ee22f2733888647498c0",
+      "part": "15-bounded-reads"
     },
     "src/models/deepseek41/prefill_ffn_internal.hpp": {
       "before": "dd690df087cb2e89361dac0c0cb88292bccec34e55c2d964203b43dc1940e67c",
-      "after": "48575444be6e9c668f168500dd2287a594d81db5001cb77273ef90e945f6595e",
-      "part": "05-prefill"
+      "after": "87744d09aed4a1ec658d3d87cc70fb86e2447974876652017d25c9cc2e6660b0",
+      "part": "15-bounded-reads"
     },
     "src/models/deepseek41/prefill_plan.hpp": {
       "before": "10c360233c5cacc47b9d33d009a943accca72680374f6c59f2e178451ef5eaeb",
       "after": "6997cf7d53304333f4d8afc5267650228bca850d15f60e6b0fe8833ddd6985c0",
       "part": "05-prefill"
+    },
+    "src/models/deepseek41/prompt_host.cpp": {
+      "before": "9e2452cc312b5a90bb588a08e188d1f628468d59a7a326b1e1f63e79ac7f6aca",
+      "part": "15-bounded-reads",
+      "after": "778e57e46e7d27686c68e04e61cfbfc651ba1f6df9b95d878af085999bf69d50"
     },
     "src/models/deepseek41/session_batch.cpp": {
       "before": "c8da00f9058d6096c3c05f6333c55effee147890f4715179ad8bede6978dcd15",
@@ -304,6 +319,11 @@
       "before": "ec1f79f7e06a0a51b9ca4a8e2dd5dd3e8701cceffe9f644c75bd7e837dd98257",
       "part": "13-q8-router",
       "after": "af8dc167d520fe1e47af511be82816361c5e2e803b5b891acf382aba31d95c43"
+    },
+    "src/models/deepseek41/short_jobs.hpp": {
+      "before": null,
+      "part": "15-bounded-reads",
+      "after": "46188260f4cea3486e9e83a9ea1dc825bdcad930cd8bf9f84986a81453e7c21e"
     },
     "src/prefill/mmq/mmq.cuh": {
       "before": "1f78017f4213184ee1ee1097cc0168e5c84010256028b547438699f394a88f4e",
@@ -397,8 +417,8 @@
     },
     "src/program/serve/session_request_read.cpp": {
       "before": "d1aa5c8ca088b99ea3555428fdf1cf811ef6cd845a3c0a3d6b385212b203af63",
-      "after": "9443aac08fa21583718e4be33e29fccbb4b591863e1a0b0c858c72f7d97c3f2b",
-      "part": "01-runtime"
+      "after": "b0c35b3dea6b07993eb6795006fadd0c274351f07d5d4550c23e0335da67f23e",
+      "part": "15-bounded-reads"
     },
     "src/program/serve/session_runtime.hpp": {
       "before": "d0cb871724af281cf9416d2a91e13dc247111991b0250acc036d27d29534d349",
@@ -412,13 +432,18 @@
     },
     "src/program/serve/slot_window.cpp": {
       "before": "b922a29f3cd32ef2249a0ff21fe8222ef57b7be5795b0f352e4bfd949bafc845",
-      "part": "11-tool-lookup",
-      "after": "4b806b33312ffa0502cf17a8b2e0843b82f51ff62e4a690eb70636f222dda8cd"
+      "part": "16-php-lookup",
+      "after": "3bf74e8d9f02abe8d1d3e55627562d60faed4ec19183aeade6dbcee9d462aa73"
     },
     "src/program/serve/slot_window.hpp": {
       "before": "22c48567e62f1942d525bc3bf3aa21fda4b09895cb764049f87db9fdce1250a6",
       "part": "11-tool-lookup",
       "after": "90b277d820338ab0041233c9738a05d2e5b55f7823cbd96f9f9e89832c574690"
+    },
+    "src/program/serve/state.hpp": {
+      "before": "17b1fcdc6f7223f4e7d3689e6deb5dc5c5efaf2a4630343a8f63fa8686bcc547",
+      "part": "16-php-lookup",
+      "after": "ca631da6d21affaff8b7f45967d5dbd6f03fa635a7d48364c245972fef515b34"
     },
     "src/spec/draft_policy.cpp": {
       "before": "ca0f947437c05b0bc10bae01592e2fad9a1e92313af1775ab60468ffb1120501",
@@ -440,7 +465,9 @@
     "11-tool-lookup.patch": "4902f62bcc8733bf8d42d7528cc2e081ed356a4acb9350444c29b7582cc86c15",
     "12-short-reads.patch": "220903f933e10cc1f0223da231be171da9dd0984cdbf08f4f20d0d92adfb5128",
     "13-q8-router.patch": "d6299c3142403a699703f4505ed95602c3355ab29700200bad3c9d7e387c5fec",
-    "14-tool-choice.patch": "160babc70288d7fb82c58c419baa213911804a1448a2ca07f3a58ba0d74aec92"
+    "14-tool-choice.patch": "160babc70288d7fb82c58c419baa213911804a1448a2ca07f3a58ba0d74aec92",
+    "15-bounded-reads.patch": "acfa2b292409609e98694c60b3702020d3488625900593b01bda501814966a6b",
+    "16-php-lookup.patch": "2ed49bbff8900dd9c9e40bce448d6f181324592c8da68a082530e7fbd6218406"
   },
   "archive": "15e2f3114362bf5127e1adbef4c054b7e954b01ea48f361939e24c2eb30b7aba"
 }

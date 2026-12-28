@@ -1,9 +1,10 @@
 name: deepseek-basalt
 services:
   heabsy:
-    image: deepseek-basalt:0.10.0-sm120-r17-source
+    image: deepseek-basalt:0.10.0-sm120-r18-source
     pull_policy: never
     environment:
+      BASALT_SHORT_READ_EXTENDED: "${BASALT_SHORT_READ_EXTENDED:-1}"
       BASALT_SHORT_READ_CPU: "${BASALT_SHORT_READ_CPU:-on}"
       BASALT_SINGLE_MISS_CPU: "${BASALT_SINGLE_MISS_CPU:-on}"
       BASALT_HOT_PREFILL: "${BASALT_HOT_PREFILL:-1}"

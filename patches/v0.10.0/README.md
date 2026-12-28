@@ -12,7 +12,7 @@ bash scripts/check-v010.sh
 JOBS=8 bash scripts/check-v010.sh --build
 ```
 
-The check uses a fresh directory, pins the archive digest, checks a manifest before and after applying the patches, and tests for corrupted inputs. It also checks the window policy, warm hints, long groups and a synthetic NVFP4 round trip. Linux hosts also run the C++ conversation cache and prefix boundary tests. The optional target builds `deepseek-basalt:0.10.0-sm120-r17-source`. Neither command starts an inference service. The repository Compose file selects the same local build tag. A local build has its own image ID, so validate that image on the target hardware before switching to it.
+The check uses a fresh directory, pins the archive digest, checks a manifest before and after applying the patches, and tests for corrupted inputs. It also checks the window policy, warm hints, long groups and a synthetic NVFP4 round trip. Linux hosts also run the C++ conversation cache and prefix boundary tests. The optional target builds `deepseek-basalt:0.10.0-sm120-r18-source`. Neither command starts an inference service. The repository Compose file selects the same local build tag. A local build has its own image ID, so validate that image on the target hardware before switching to it.
 
 ## Port to a later upstream release
 
@@ -50,6 +50,8 @@ The old patch series had 39 of 163 hunks that failed to apply directly. A three-
 | 12-short-reads | Increase the reusable workspace when it fits. Assign small NVFP4 groups by estimated cost on one GPU. |
 | 13-q8-router | Split Q8 WoA work, avoid underfilled MMA launches, and store eligible FP32 router weights in BF16 only after checking every value. |
 | 14-tool-choice | Stop DeepSeek output before forbidden DSML calls on the chat, messages and responses APIs. |
+| 15-bounded-reads | Scope transfer scheduling to complete mid-size reads. Allow up to 24 rows per eligible expert in jobs of at most eight rows for short final reads. |
+| 16-php-lookup | Track the visible PHP opening tag per slot. Extend high-confidence copies under the existing verification and room limits. |
 
 These are separate review units. Apply the full set in order. Layout changes span the loader and the reader. A build containing a partial set can compile with incompatible representations. For an incompatible future archive the staging tool exits before writing the destination. A successful source check still requires a runtime comparison.
 

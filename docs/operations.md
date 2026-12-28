@@ -51,6 +51,41 @@ The original v1.0.6 commit was `04320e33fe9f93a34cba89de3df1bf374daf312b`. The u
 
 Use the [v1.0.8 upgrade procedure](#upgrade-to-v108). Keep your v1.0.5 image and record its exact checkout for rollback.
 
+## Upgrade to v1.0.12
+
+Keep the existing model, secrets and CPU overrides. Record the current revision, image ID, startup arguments and local settings before changing anything. Use a clean checkout and keep the previous image for recovery. Existing active turns must finish before the restart. In-memory conversation state is lost.
+
+```bash
+git status --short
+git rev-parse HEAD
+docker compose images heabsy
+git fetch --no-tags origin refs/tags/v1.0.12
+git switch --detach FETCH_HEAD
+scripts/check-v010.sh
+./build.sh
+docker compose config -q
+```
+
+The local build tag is `deepseek-basalt:0.10.0-sm120-r18-source`. Keep the existing Heabsy pack and DSpark. The reference profile still uses `--spec 8`, `--suffix-draft 3`, FP8 KV, four slots, 44 workers and 52 vCPUs. Custom Compose files should enable `BASALT_SHORT_READ_CPU=on` and `BASALT_SHORT_READ_EXTENDED=1` for the measured profile.
+
+After draining requests, run `./serve.sh start` and `./serve.sh status`. Check the first token on a fresh prompt, a cached continuation, a PHP copy and a tool call. Watch memory pressure, restarts and last-client latency with four concurrent requests. See [measurements](v1.0.12.md).
+
+On another CPU, compare with `BASALT_SHORT_READ_EXTENDED=0` to restore the previous eight-row limit. This setting leaves the medium-size transfer rule and visible PHP lookup enabled. Set `--spec 6` to disable both tool and visible PHP window extensions. Recreate the service to apply changes.
+
+### Roll back from v1.0.12
+
+Drain requests. Restore the saved v1.0.11 Compose settings and its `r17-source` image. Both versions use `--spec 8`. Remove any custom v1.0.12-only overrides from your local configuration.
+
+```bash
+git fetch --no-tags origin refs/tags/v1.0.11
+git switch --detach FETCH_HEAD
+docker compose config -q
+./serve.sh start
+./serve.sh status
+```
+
+Check a known response before resuming traffic.
+
 ## Upgrade to v1.0.11
 
 Keep the existing model, secrets and CPU overrides. Record the current revision, image ID, startup arguments and local settings before changing anything. Use a clean checkout and keep the previous image for recovery. Existing active turns must finish before the restart. In-memory conversation state is lost.
